@@ -4,6 +4,7 @@
 #include "host_shim/memory_shim.h"
 #include "host_shim/vst_state_envelope.h"
 #include "plugins/deluge_synth/SynthProcessor.h"
+#include "saved_project_compat_test.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1712,4 +1713,13 @@ TEST_CASE("SynthGoldenAndStateTest: sync level labels, file value 7 timing, and 
 		REQUIRE(p.loadDelugeXmlPreset(arpSync10Xml, "Arp Sync 10 Fixture") == Error::NONE);
 		CHECK(static_cast<int>(std::llround(p.getApvts().getRawParameterValue("arp_sync")->load())) == 9);
 	}
+}
+
+TEST_CASE("SynthGoldenAndStateTest: saved projects keep their parameter IDs and state format", "[ws4][state][compat]") {
+	juce::ScopedJuceInitialiser_GUI juceInit;
+	deluge::vst::SynthProcessor proc;
+	requireParameterIdsKept(proc, "synth_parameter_ids.txt");
+	const auto root = requireStateRoot(proc, "delugeVstState");
+	CHECK(root->getChildByName("vstSettings") != nullptr);
+	CHECK(root->getChildByName("sound") != nullptr);
 }

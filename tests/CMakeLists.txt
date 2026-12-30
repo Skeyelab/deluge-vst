@@ -210,3 +210,15 @@ else()
     catch_discover_tests(deluge_core_ws6_embedded_audio_tests DISCOVERY_MODE ${_deluge_catch_discovery_mode})
     catch_discover_tests(deluge_ui_widgets_tests DISCOVERY_MODE ${_deluge_catch_discovery_mode})
 endif()
+
+# The plugin IDs that DAW projects refer to, read from the built VST3 bundles
+foreach(_plugin_id "DelugeSynth=ABCDEF019182FAEB446C7567446C7379" "DelugeFX=ABCDEF019182FAEB446C7567446C6678")
+    string(REPLACE "=" ";" _plugin_id "${_plugin_id}")
+    list(GET _plugin_id 0 _plugin)
+    list(GET _plugin_id 1 _cid)
+    get_target_property(_bundle ${_plugin}_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
+    add_test(NAME "PluginId: ${_plugin} keeps its VST3 class ID"
+        COMMAND ${CMAKE_COMMAND} "-DBUNDLE=${_bundle}" "-DEXPECTED_CID=${_cid}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/check_plugin_id.cmake"
+    )
+endforeach()
