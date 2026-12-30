@@ -41,6 +41,7 @@ add_executable(deluge_core_ws3_tests
     rt_safety/rt_global_new_trap.cpp
     rt_safety/rt_no_alloc_test.cpp
     rt_safety/sample_rate_and_block_size_test.cpp
+    unit/preset_handoff_test.cpp
     unit/transport_sync_test.cpp
 )
 

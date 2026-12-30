@@ -61,6 +61,14 @@ std::string serializeFxDoc(VstFxHost& fx, ParamManagerForTimeline& pm, EngineCon
 
 } // namespace
 
+ParsedFxPresetState::~ParsedFxPresetState() {
+	if (scratchCtx && fxHost) {
+		ScopedEngineContext scope(*scratchCtx);
+		fxHost->delay.discardBuffers();
+		fxHost.reset();
+	}
+}
+
 FxProcessor::FxProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -92,10 +100,7 @@ FxProcessor::FxProcessor()
 FxProcessor::~FxProcessor() {
 	cancelPendingUpdate();
 	stopTimer();
-	if (auto* pending = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel)) {
-		destroyFxSnapshot(std::unique_ptr<ParsedFxPresetState>(pending));
-	}
-	drainRetiredSnapshots();
+	presetHandoff_.clear();
 	if (ctx_ && fx_) {
 		ScopedEngineContext scope(*ctx_);
 		fx_->delay.discardBuffers();
@@ -155,7 +160,7 @@ void FxProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 		ctx_->stutterer.prepare();
 		applyPendingPresetOnAudioThread();
 	}
-	drainRetiredSnapshots();
+	presetHandoff_.reclaim();
 
 	isPrepared_.store(true, std::memory_order_release);
 }
@@ -165,6 +170,8 @@ void FxProcessor::releaseResources() {
 	isPrepared_.store(false, std::memory_order_release);
 	if (ctx_ && fx_) {
 		ScopedEngineContext scope(*ctx_);
+		// Apply a waiting preset now, so nothing is ever pending while unprepared.
+		applyPendingPresetOnAudioThread();
 		fx_->delay.discardBuffers();
 		ctx_->stutterer.endStutter(&paramManager_);
 		fx_->compressor.reset();
@@ -172,7 +179,7 @@ void FxProcessor::releaseResources() {
 	resampler_.reset();
 	lastSidechainSyncStep_ = -1;
 	chunkPpqAccumulator_ = 0.0;
-	drainRetiredSnapshots();
+	presetHandoff_.reclaim();
 }
 
 bool FxProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -719,37 +726,7 @@ void FxProcessor::applySnapshotToLiveEngine(ParsedFxPresetState& snap) {
 }
 
 void FxProcessor::applyPendingPresetOnAudioThread() {
-	ParsedFxPresetState* snap = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-	if (snap != nullptr) {
-		applySnapshotToLiveEngine(*snap);
-		// Push onto lock-free intrusive retired list (zero allocs, zero locks, unbounded).
-		ParsedFxPresetState* oldHead = retiredHead_.load(std::memory_order_relaxed);
-		do {
-			snap->nextRetired = oldHead;
-		} while (!retiredHead_.compare_exchange_weak(oldHead, snap, std::memory_order_release,
-		                                             std::memory_order_relaxed));
-	}
-}
-
-void FxProcessor::destroyFxSnapshot(std::unique_ptr<ParsedFxPresetState> ptr) {
-	if (!ptr) {
-		return;
-	}
-	if (ptr->scratchCtx && ptr->fxHost) {
-		ScopedEngineContext scope(*ptr->scratchCtx);
-		ptr->fxHost->delay.discardBuffers();
-		ptr->fxHost.reset();
-	}
-}
-
-void FxProcessor::drainRetiredSnapshots() {
-	ParsedFxPresetState* list = retiredHead_.exchange(nullptr, std::memory_order_acquire);
-	while (list != nullptr) {
-		ParsedFxPresetState* next = list->nextRetired;
-		list->nextRetired = nullptr;
-		destroyFxSnapshot(std::unique_ptr<ParsedFxPresetState>(list));
-		list = next;
-	}
+	presetHandoff_.applyPending([this](ParsedFxPresetState& snap) { applySnapshotToLiveEngine(snap); });
 }
 
 void FxProcessor::handleAsyncUpdate() {
@@ -760,15 +737,15 @@ void FxProcessor::handleAsyncUpdate() {
 }
 
 void FxProcessor::timerCallback() {
-	drainRetiredSnapshots();
-	if (pendingPreset_.load(std::memory_order_acquire) != nullptr) {
+	presetHandoff_.reclaim();
+	if (presetHandoff_.hasPending()) {
 		return;
 	}
 	if (paramBridge_.isSyncingFromPreset()) {
 		paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
 	}
-	if (!paramBridge_.isSyncingFromPreset() && pendingPreset_.load(std::memory_order_acquire) == nullptr
-	    && retiredHead_.load(std::memory_order_acquire) == nullptr) {
+	if (!paramBridge_.isSyncingFromPreset() && !presetHandoff_.hasPending()
+	    && !presetHandoff_.hasRetired()) {
 		stopTimer();
 	}
 }
@@ -789,20 +766,17 @@ void FxProcessor::scheduleSyncPollOnMessageThread() {
 
 void FxProcessor::flushPendingPresetForTesting() {
 	std::lock_guard<std::mutex> stateLock(nonRtStateMutex_);
-	ParsedFxPresetState* snap = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-	if (snap != nullptr) {
-		std::unique_ptr<ParsedFxPresetState> pPtr(snap);
+	{
 		ScopedEngineContext scope(*ctx_);
-		applySnapshotToLiveEngine(*pPtr);
-		destroyFxSnapshot(std::move(pPtr));
+		applyPendingPresetOnAudioThread();
 	}
-	drainRetiredSnapshots();
+	presetHandoff_.reclaim();
 	paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
 }
 
 Error FxProcessor::loadDelugeFxXmlPreset(std::string_view xml) {
 	std::lock_guard<std::mutex> stateLock(nonRtStateMutex_);
-	drainRetiredSnapshots();
+	presetHandoff_.reclaim();
 	auto snap = parseFxXmlToSnapshot(xml);
 	if (!snap) {
 		return Error::FILE_CORRUPTED;
@@ -811,22 +785,18 @@ Error FxProcessor::loadDelugeFxXmlPreset(std::string_view xml) {
 		std::lock_guard<std::mutex> lock(stateCacheMutex_);
 		cachedFxXml_ = snap->serializedXml;
 	}
-	ParsedFxPresetState* prev = pendingPreset_.exchange(snap.release(), std::memory_order_acq_rel);
-	destroyFxSnapshot(std::unique_ptr<ParsedFxPresetState>(prev));
-
-	if (!isPrepared_.load(std::memory_order_acquire)) {
-		ParsedFxPresetState* unconsumed = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-		if (unconsumed != nullptr) {
-			std::unique_ptr<ParsedFxPresetState> pPtr(unconsumed);
-			ScopedEngineContext scope(*ctx_);
-			applySnapshotToLiveEngine(*pPtr);
-			destroyFxSnapshot(std::move(pPtr));
-		}
-		paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
-	}
-	else {
+	presetHandoff_.publish(std::move(snap));
+	if (isPrepared_.load(std::memory_order_acquire)) {
 		scheduleSyncPollOnMessageThread();
+		return Error::NONE;
 	}
+	// No audio thread is running, so apply it here.
+	{
+		ScopedEngineContext scope(*ctx_);
+		applyPendingPresetOnAudioThread();
+	}
+	presetHandoff_.reclaim();
+	paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
 	return Error::NONE;
 }
 
@@ -873,7 +843,7 @@ std::string FxProcessor::exportDelugeFxXmlPreset() {
 		std::lock_guard<std::mutex> lock(stateCacheMutex_);
 		baseXml = cachedFxXml_;
 	}
-	if (pendingPreset_.load(std::memory_order_acquire) != nullptr || paramBridge_.isSyncingFromPreset()) {
+	if (presetHandoff_.hasPending() || paramBridge_.isSyncingFromPreset()) {
 		return baseXml;
 	}
 	auto snap = parseFxXmlToSnapshot(baseXml);
@@ -895,18 +865,7 @@ std::string FxProcessor::exportDelugeFxXmlPreset() {
 
 void FxProcessor::getStateInformation(juce::MemoryBlock& destData) {
 	std::lock_guard<std::mutex> stateLock(nonRtStateMutex_);
-	drainRetiredSnapshots();
-	if (pendingPreset_.load(std::memory_order_acquire) != nullptr
-	    && !isPrepared_.load(std::memory_order_acquire)) {
-		ParsedFxPresetState* snap = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-		if (snap != nullptr) {
-			std::unique_ptr<ParsedFxPresetState> pPtr(snap);
-			ScopedEngineContext scope(*ctx_);
-			applySnapshotToLiveEngine(*pPtr);
-			destroyFxSnapshot(std::move(pPtr));
-		}
-		paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
-	}
+	presetHandoff_.reclaim();
 
 	const std::string xml = exportDelugeFxXmlPreset();
 	destData.replaceAll(xml.data(), xml.size());

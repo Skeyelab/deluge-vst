@@ -127,18 +127,15 @@ void swapSoundStateImpl(VstSound& src, VstSound& dst, ParamManagerForTimeline& s
 	dst.reassessRenderSkippingStatus(ms->addSoundFlags());
 }
 
-void destroyParsedPatchState(std::unique_ptr<ParsedPatchState> state) {
-	if (!state) {
-		return;
-	}
-	if (state->scratchCtx && state->sound) {
-		ScopedEngineContext scope(*state->scratchCtx);
-		state->sound->killAllVoices();
-		state->sound.reset();
+} // namespace
+
+ParsedPatchState::~ParsedPatchState() {
+	if (scratchCtx && sound) {
+		ScopedEngineContext scope(*scratchCtx);
+		sound->killAllVoices();
+		sound.reset();
 	}
 }
-
-} // namespace
 
 SynthProcessor::SynthProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -169,10 +166,7 @@ SynthProcessor::SynthProcessor()
 SynthProcessor::~SynthProcessor() {
 	cancelPendingUpdate();
 	stopTimer();
-	if (auto* pending = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel)) {
-		destroyParsedPatchState(std::unique_ptr<ParsedPatchState>(pending));
-	}
-	drainRetiredSnapshots();
+	presetHandoff_.clear();
 	patchCableBridge_.drainRetiredNodes();
 	if (ctx_ && sound_) {
 		ScopedEngineContext scope(*ctx_);
@@ -275,6 +269,9 @@ void SynthProcessor::releaseResources() {
 	isPrepared_.store(false, std::memory_order_release);
 	if (ctx_ && sound_) {
 		ScopedEngineContext scope(*ctx_);
+		// Apply a waiting preset before draining cable commands: edits made since it was loaded carry its generation and
+		// would be discarded otherwise. This also means nothing is ever pending while unprepared.
+		applyPendingPresetOnAudioThread();
 		sound_->killAllVoices();
 		sound_->arpeggiator.reset();
 		drainPendingModCommandsOnAudioThread();
@@ -783,7 +780,6 @@ std::unique_ptr<ParsedPatchState> SynthProcessor::parseXmlToSnapshot(
 		                                 snap->audioBank.get());
 
 		if (res.error != Error::NONE) {
-			destroyParsedPatchState(std::move(snap));
 			return nullptr;
 		}
 		snap->warnings = std::move(res.warnings);
@@ -860,28 +856,31 @@ void SynthProcessor::applySnapshotToLiveEngine(ParsedPatchState& snap) {
 }
 
 void SynthProcessor::applyPendingPresetOnAudioThread() {
-	ParsedPatchState* snap = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-	if (snap != nullptr) {
-		applySnapshotToLiveEngine(*snap);
-		appliedNotePatternSeq_ = snap->notePatternSeq;
-		// Push onto lock-free intrusive retired list (zero allocs, zero locks, unbounded).
-		ParsedPatchState* oldHead = retiredHead_.load(std::memory_order_relaxed);
-		do {
-			snap->nextRetired = oldHead;
-		} while (!retiredHead_.compare_exchange_weak(oldHead, snap, std::memory_order_release,
-		                                             std::memory_order_relaxed));
-	}
+	presetHandoff_.applyPending([this](ParsedPatchState& snap) {
+		applySnapshotToLiveEngine(snap);
+		appliedNotePatternSeq_ = snap.notePatternSeq;
+	});
 }
 
 void SynthProcessor::drainRetiredSnapshots() {
 	patchCableBridge_.drainRetiredNodes();
-	ParsedPatchState* list = retiredHead_.exchange(nullptr, std::memory_order_acquire);
-	while (list != nullptr) {
-		ParsedPatchState* next = list->nextRetired;
-		list->nextRetired = nullptr;
-		destroyParsedPatchState(std::unique_ptr<ParsedPatchState>(list));
-		list = next;
+	presetHandoff_.reclaim();
+}
+
+void SynthProcessor::handOffPreset(std::unique_ptr<ParsedPatchState> snap) {
+	presetHandoff_.publish(std::move(snap));
+	if (isPrepared_.load(std::memory_order_acquire)) {
+		scheduleSyncPollOnMessageThread();
+		return;
 	}
+	// No audio thread is running (e.g. offline test / suspended host), so apply it here.
+	patchCableBridge_.clearPendingCommandsOnConsumer();
+	{
+		ScopedEngineContext scope(*ctx_);
+		applyPendingPresetOnAudioThread();
+	}
+	drainRetiredSnapshots();
+	paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
 }
 
 void SynthProcessor::handleAsyncUpdate() {
@@ -893,7 +892,7 @@ void SynthProcessor::handleAsyncUpdate() {
 
 void SynthProcessor::timerCallback() {
 	drainRetiredSnapshots();
-	if (pendingPreset_.load(std::memory_order_acquire) != nullptr) {
+	if (presetHandoff_.hasPending()) {
 		return;
 	}
 	if (paramBridge_.isSyncingFromPreset()) {
@@ -903,8 +902,8 @@ void SynthProcessor::timerCallback() {
 		paramBridge_.syncModeFiltersToApvtsOnMessageThread(apvts_);
 	}
 	if (!paramBridge_.isSyncingFromPreset() && !paramBridge_.hasPendingModeSync()
-	    && pendingPreset_.load(std::memory_order_acquire) == nullptr
-	    && retiredHead_.load(std::memory_order_acquire) == nullptr
+	    && !presetHandoff_.hasPending()
+	    && !presetHandoff_.hasRetired()
 	    && patchCableBridge_.retiredNodeCountApprox() == 0u) {
 		stopTimer();
 	}
@@ -927,16 +926,9 @@ void SynthProcessor::scheduleSyncPollOnMessageThread() {
 
 void SynthProcessor::flushPendingPresetForTesting() {
 	std::lock_guard<std::mutex> stateLock(nonRtStateMutex_);
-	ParsedPatchState* snap = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-	if (snap != nullptr) {
-		if (!isPrepared_.load(std::memory_order_acquire)) {
-			patchCableBridge_.clearPendingCommandsOnConsumer();
-		}
-		std::unique_ptr<ParsedPatchState> pPtr(snap);
+	{
 		ScopedEngineContext scope(*ctx_);
-		applySnapshotToLiveEngine(*pPtr);
-		appliedNotePatternSeq_ = pPtr->notePatternSeq;
-		destroyParsedPatchState(std::move(pPtr));
+		applyPendingPresetOnAudioThread();
 	}
 	drainRetiredSnapshots();
 	paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
@@ -1014,27 +1006,7 @@ Error SynthProcessor::loadDelugeState(std::string_view xml, std::shared_ptr<cons
 		pendingReverbLpf_ = snap->reverbLpf;
 	}
 
-	ParsedPatchState* prev = pendingPreset_.exchange(snap.release(), std::memory_order_acq_rel);
-	if (prev != nullptr) {
-		destroyParsedPatchState(std::unique_ptr<ParsedPatchState>(prev));
-	}
-
-	// If audio is not running (e.g. offline test / suspended host), apply immediately while holding nonRtStateMutex_
-	if (!isPrepared_.load(std::memory_order_acquire)) {
-		patchCableBridge_.clearPendingCommandsOnConsumer();
-		ParsedPatchState* unconsumed = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-		if (unconsumed != nullptr) {
-			std::unique_ptr<ParsedPatchState> pPtr(unconsumed);
-			ScopedEngineContext scope(*ctx_);
-			applySnapshotToLiveEngine(*pPtr);
-			appliedNotePatternSeq_ = pPtr->notePatternSeq;
-			destroyParsedPatchState(std::move(pPtr));
-		}
-		paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
-	}
-	else {
-		scheduleSyncPollOnMessageThread();
-	}
+	handOffPreset(std::move(snap));
 	return Error::NONE;
 }
 
@@ -1109,25 +1081,7 @@ void SynthProcessor::resetToInitPatch() {
 		pendingWrapperMeta_ = false;
 	}
 
-	ParsedPatchState* prev = pendingPreset_.exchange(snap.release(), std::memory_order_acq_rel);
-	if (prev != nullptr) {
-		destroyParsedPatchState(std::unique_ptr<ParsedPatchState>(prev));
-	}
-	if (!isPrepared_.load(std::memory_order_acquire)) {
-		patchCableBridge_.clearPendingCommandsOnConsumer();
-		ParsedPatchState* unconsumed = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-		if (unconsumed != nullptr) {
-			std::unique_ptr<ParsedPatchState> pPtr(unconsumed);
-			ScopedEngineContext scope(*ctx_);
-			applySnapshotToLiveEngine(*pPtr);
-			appliedNotePatternSeq_ = pPtr->notePatternSeq;
-			destroyParsedPatchState(std::move(pPtr));
-		}
-		paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
-	}
-	else {
-		scheduleSyncPollOnMessageThread();
-	}
+	handOffPreset(std::move(snap));
 }
 
 std::string SynthProcessor::exportDelugeXmlPreset() {
@@ -1244,19 +1198,6 @@ std::string SynthProcessor::exportDelugeXmlPreset() {
 void SynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
 	std::lock_guard<std::mutex> stateLock(nonRtStateMutex_);
 	drainRetiredSnapshots();
-	if (pendingPreset_.load(std::memory_order_acquire) != nullptr
-	    && !isPrepared_.load(std::memory_order_acquire)) {
-		patchCableBridge_.clearPendingCommandsOnConsumer();
-		ParsedPatchState* snap = pendingPreset_.exchange(nullptr, std::memory_order_acq_rel);
-		if (snap != nullptr) {
-			std::unique_ptr<ParsedPatchState> pPtr(snap);
-			ScopedEngineContext scope(*ctx_);
-			applySnapshotToLiveEngine(*pPtr);
-			appliedNotePatternSeq_ = pPtr->notePatternSeq;
-			destroyParsedPatchState(std::move(pPtr));
-		}
-		paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
-	}
 
 	std::string patchNameCopy;
 	std::string baseXmlCopy;
@@ -1276,7 +1217,7 @@ void SynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
 		archiveCopy = cachedAssetArchive_;
 		patchNameCopy = cachedPatchName_;
 		baseXmlCopy = cachedPatchXml_;
-		usePendingMeta = (pendingPreset_.load(std::memory_order_acquire) != nullptr
+		usePendingMeta = (presetHandoff_.hasPending()
 		                  || paramBridge_.isSyncingFromPreset())
 		                 && pendingWrapperMeta_;
 		if (usePendingMeta) {
@@ -1318,7 +1259,7 @@ void SynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
 			const auto effSnap = buildEffectiveSnapshotLocked();
 			hasPendingEdits = hasPendingEdits || notePatternModified_ || effSnap.hasLocalEdits;
 		}
-		if (pendingPreset_.load(std::memory_order_acquire) != nullptr && !hasPendingEdits) {
+		if (presetHandoff_.hasPending() && !hasPendingEdits) {
 			soundXml = baseXmlCopy;
 		}
 		else {
@@ -1542,8 +1483,6 @@ bool SynthProcessor::pushModCommand(PatchSource from, uint32_t destDescriptor, i
 		// Offline mode: apply directly onto live engine under nonRtStateMutex_.
 		ScopedEngineContext scope(*ctx_);
 
-		// Ensure any pending preset swap is applied first
-		applyPendingPresetOnAudioThread();
 		for (std::size_t i = 0; i < PATTERN_MAX_BUFFER_SIZE; ++i) {
 			sound_->arpSettings.notePattern[i] = pendingNotePattern_[i].load(std::memory_order_relaxed);
 		}
@@ -1638,7 +1577,6 @@ bool SynthProcessor::clearModForDestination(uint32_t destDescriptor) {
 
 	if (!isPrepared_.load(std::memory_order_acquire)) {
 		ScopedEngineContext scope(*ctx_);
-		applyPendingPresetOnAudioThread();
 
 		bool didModify = false;
 		cmd.presetGen = livePresetGen_;
