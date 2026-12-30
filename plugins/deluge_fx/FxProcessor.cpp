@@ -177,6 +177,7 @@ void FxProcessor::releaseResources() {
 		fx_->compressor.reset();
 	}
 	resampler_.reset();
+	wasTransportPlaying_ = false;
 	lastSidechainSyncStep_ = -1;
 	chunkPpqAccumulator_ = 0.0;
 	presetHandoff_.reclaim();
@@ -201,7 +202,9 @@ void FxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffe
 
 	TransportSync::syncFromPlayHead(getPlayHead(), ctx_->transport);
 	hostBpm_.store(ctx_->transport.bpm, std::memory_order_relaxed);
-	chunkPpqAccumulator_ = ctx_->transport.ppqPosition;
+	if (TransportSync::resyncChunkPosition(ctx_->transport, chunkPpqAccumulator_, wasTransportPlaying_)) {
+		lastSidechainSyncStep_ = -1;
+	}
 
 	midiScratch_.clear();
 	for (const auto meta : midiMessages) {
@@ -621,8 +624,8 @@ std::unique_ptr<ParsedFxPresetState> FxProcessor::parseFxXmlToSnapshot(std::stri
 		snap->runtime.compBypass = root->getBoolAttribute("compBypass", false);
 		snap->runtime.sidechainDuckAmount = static_cast<float>(root->getDoubleAttribute("sidechainDuck", 0.0));
 		snap->runtime.sidechainMidiDuckEnabled = root->getBoolAttribute("sidechainMidiTrig", false);
-		snap->runtime.sidechainSyncLevel = root->getIntAttribute("sidechainSyncLevel", 0);
-		snap->runtime.sidechainSyncType = root->getIntAttribute("sidechainSyncType", 0);
+		snap->runtime.sidechainSyncLevel = std::clamp(root->getIntAttribute("sidechainSyncLevel", 0), 0, MAX_SYNC_LEVEL);
+		snap->runtime.sidechainSyncType = std::clamp(root->getIntAttribute("sidechainSyncType", 0), 0, 2);
 
 		if (auto* revEl = root->getChildByName("reverb")) {
 			snap->reverbModel = revEl->getIntAttribute("model", 1);
