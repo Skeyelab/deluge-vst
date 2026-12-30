@@ -57,3 +57,18 @@ To support native Windows builds (`clang-cl` / UCRT) cleanly alongside Linux/mac
 - `storage/DX7Cartridge.h`: added `#include <array>` and `#include <cstddef>` for `std::array` and `std::byte`.
 - `util/d_stringbuf.h`: added `#include <cctype>` and qualified `std::isspace(static_cast<unsigned char>(...))` (fixes missing UCRT header and negative-`char` UB).
 - `dsp/oscillators/basic_waves.cpp`, `dsp/oscillators/oscillator.cpp`, & `processing/vector_rendering_function.h`: replaced `std::pair<Argon<int32_t>, uint32_t>` return + `std::tie(...)` with a 16-byte-aligned `VectorWaveResult` struct + structured bindings (`[valueVec, nextPhase]`), fixing a clang-cl/MSVC ABI crash where `std::pair` collapsed `alignof(Argon<int32_t>)` from 16 to 8 and caused unaligned `movdqa` faults in unoptimized Debug builds.
+
+### Behavioural & Safety Adjustments in `engine/deluge/`
+
+These local edits change more than portability. Preserve them when porting upstream hunks to the same files.
+
+Embedded wavetable and sample playback (`74291df`):
+- `dsp/oscillators/oscillator.cpp`: renders `OscType::WAVETABLE` through the host-side `WaveTable`, using the `EngineContext` oscillator-sync buffer; outputs silence when no playable wavetable is loaded. `resetterDivideByPhaseIncrement` is now initialised.
+- `model/voice/voice.cpp`: uses `hasLoopEndPoint` instead of `loopEndPlaybackAtByte`; renders stereo samples into `EngineContext::stereoSampleTempBuffer`; passes the loop type to `attemptLateSampleStart`; unassigns voices with a missing or unplayable sample; and guards the auto-release and sample-cache maths against zero divisors.
+- `model/voice/voice_unison_part_source.cpp`: clears `active` on an additional path and handles a zero note length.
+- `processing/sound/sound.cpp`: when the unison count is reduced, unassigns every removed unison part rather than repeatedly unassigning the first.
+- `processing/source.{h,cpp}`: `renderInStereo` takes an `AudioFileHolder*` instead of a `SampleHolder*`.
+
+Arpeggiator (`4a3e8a5`):
+- `modulation/arpeggiator.cpp`: clamps the rhythm index to `kMaxPresetArpRhythm` before reading `arpRhythmPatterns`.
+- `modulation/arpeggiator.h`: adds the read-only `getCurrentSequenceStepIndex()` getter for UI telemetry.
