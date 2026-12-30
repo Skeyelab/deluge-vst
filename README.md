@@ -157,7 +157,7 @@ ctest --preset macos-release --output-on-failure
 
 ## Testing & Validation
 
-GitHub Actions (`.github/workflows/build.yml`) builds and tests Linux, Windows and macOS on every push and pull request and keeps the zips. Pushing a `v*` tag puts them into a draft release.
+GitHub Actions (`.github/workflows/build.yml`) builds and tests Linux, Windows and macOS on every pull request and every push to `main`, and keeps the zips. It caches compiler output (`ccache`) and the pinned dependencies between runs. Pushing a `v*` tag puts them into a draft release.
 
 The repository uses a three-tier verification pipeline:
 
