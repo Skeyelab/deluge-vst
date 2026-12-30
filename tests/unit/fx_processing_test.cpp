@@ -3,6 +3,7 @@
 
 #include "host_shim/memory_shim.h"
 #include "plugins/deluge_fx/FxProcessor.h"
+#include "saved_project_compat_test.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -899,4 +900,13 @@ TEST_CASE("FxProcessingTest: reported latency matches the real delay", "[ws5][fx
 			fx.releaseResources();
 		}
 	}
+}
+
+TEST_CASE("FxProcessingTest: saved projects keep their parameter IDs and state format", "[ws5][fx][state][compat]") {
+	juce::ScopedJuceInitialiser_GUI juceInit;
+	deluge::vst::FxProcessor fx;
+	requireParameterIdsKept(fx, "fx_parameter_ids.txt");
+	const auto root = requireStateRoot(fx, "delugeFxPreset");
+	CHECK(root->getChildByName("reverb") != nullptr);
+	CHECK(root->getChildByName("globalEffectable") != nullptr);
 }
