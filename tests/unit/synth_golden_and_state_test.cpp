@@ -1763,3 +1763,42 @@ TEST_CASE("SynthGoldenAndStateTest: saved projects keep their parameter IDs and 
 	CHECK(root->getChildByName("vstSettings") != nullptr);
 	CHECK(root->getChildByName("sound") != nullptr);
 }
+
+TEST_CASE("SynthGoldenAndStateTest: FM on the high-pass ladder keeps the sound centred", "[ws4][golden][hpf_fm]") {
+	juce::ScopedJuceInitialiser_GUI juceInit;
+	for (float freq : {0.0f, 0.2f}) {
+		for (float fm : {0.02f, 0.25f, 1.0f}) {
+			for (int note : {36, 60}) {
+				INFO("freq " << freq << " fm " << fm << " note " << note);
+				deluge::vst::SynthProcessor proc;
+				proc.prepareToPlay(44100.0, 64);
+				auto& apvts = proc.getApvts();
+				apvts.getParameter("hpf_freq")->setValueNotifyingHost(freq);
+				apvts.getParameter("hpf_morph")->setValueNotifyingHost(fm);
+				juce::AudioBuffer<float> audio(2, 64);
+				double sum = 0.0;
+				int samples = 0;
+				float peak = 0.0f;
+				for (int b = 0; b < 1400; ++b) {
+					juce::MidiBuffer midi;
+					if (b == 0) {
+						midi.addEvent(juce::MidiMessage::noteOn(1, note, static_cast<uint8_t>(100)), 0);
+					}
+					audio.clear();
+					proc.processBlock(audio, midi);
+					if (b >= 700) {
+						for (int i = 0; i < 64; ++i) {
+							sum += static_cast<double>(audio.getSample(0, i));
+							++samples;
+						}
+						peak = std::max(peak, audio.getMagnitude(0, 0, 64));
+					}
+				}
+				CHECK(std::abs(sum / samples) < 0.003);
+				CHECK(peak > 0.05f);
+				CHECK(peak < 0.5f);
+				proc.releaseResources();
+			}
+		}
+	}
+}
