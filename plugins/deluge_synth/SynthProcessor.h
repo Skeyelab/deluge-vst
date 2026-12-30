@@ -3,6 +3,7 @@
 #include "common/block_resampler.h"
 #include "common/param_bridge.h"
 #include "common/patch_cable_bridge.h"
+#include "common/preset_handoff.h"
 #include "common/transport_sync.h"
 #include "host_shim/embedded_audio_bank.h"
 #include "host_shim/engine_context.h"
@@ -25,6 +26,9 @@ namespace deluge::vst {
 /// Lightweight parsed Deluge synth patch snapshot created off-thread and swapped lock-free
 /// onto the audio thread without reallocating VoicePool or FX delay/grain slabs (§2.4).
 struct ParsedPatchState {
+	ParsedPatchState() = default;
+	~ParsedPatchState(); // tears the sound down inside scratchCtx
+
 	std::unique_ptr<EngineContext> scratchCtx;
 	std::unique_ptr<EmbeddedAudioBank> audioBank; // MUST be declared BEFORE sound so sound destructs first
 	std::unique_ptr<VstSound> sound;
@@ -167,6 +171,8 @@ private:
 	                          std::span<const BlockResampler::TimedMidiEvent> chunkEvents);
 	void handleMidiEvent(const BlockResampler::TimedMidiEvent& ev, ModelStackWithThreeMainThings* ms);
 	void applyPendingPresetOnAudioThread();
+	/// Queues the preset for the audio thread, or applies it here when audio is stopped. Caller holds nonRtStateMutex_.
+	void handOffPreset(std::unique_ptr<ParsedPatchState> snap);
 	void applySnapshotToLiveEngine(ParsedPatchState& snap);
 	void drainRetiredSnapshots();
 	void initializeDefaultPatchOnAudioState();
@@ -208,8 +214,7 @@ private:
 	std::array<std::array<int16_t, 3>, 16> channelMpeValues_{};
 
 	// Lock-free preset swap & non-RT reclamation
-	std::atomic<ParsedPatchState*> pendingPreset_{nullptr};
-	std::atomic<ParsedPatchState*> retiredHead_{nullptr};
+	PresetHandoff<ParsedPatchState> presetHandoff_;
 	std::mutex nonRtStateMutex_;
 	std::mutex stateSnapshotMutex_;
 	std::shared_ptr<const EmbeddedAssetArchive> cachedAssetArchive_;
