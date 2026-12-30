@@ -69,6 +69,9 @@ Embedded wavetable and sample playback (`74291df`):
 - `processing/sound/sound.cpp`: when the unison count is reduced, unassigns every removed unison part rather than repeatedly unassigning the first.
 - `processing/source.{h,cpp}`: `renderInStereo` takes an `AudioFileHolder*` instead of a `SampleHolder*`.
 
+High-pass ladder filter, from DelugeFirmware `main` (`794d09c6a`, #5538), not in `release/1.3`:
+- `dsp/filter/hpladder.{h,cpp}`: with FM (morph), the cutoff no longer goes below 0, and a 10 Hz high-pass takes out the offset that the FM leaves. Drop this when `release/1.3` has it.
+
 Arpeggiator (`4a3e8a5`):
 - `modulation/arpeggiator.cpp`: clamps the rhythm index to `kMaxPresetArpRhythm` before reading `arpRhythmPatterns`.
 - `modulation/arpeggiator.h`: adds the read-only `getCurrentSequenceStepIndex()` getter for UI telemetry.
