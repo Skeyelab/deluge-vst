@@ -78,7 +78,6 @@ public:
 
 struct ParsedFxPresetState {
 	std::unique_ptr<EngineContext> scratchCtx;
-	std::unique_ptr<Song> scratchSong;
 	std::unique_ptr<VstFxHost> fxHost;
 	ParamManagerForTimeline paramManager;
 	FxParamBridge::FxRuntimeSettings runtime{};
@@ -166,7 +165,6 @@ private:
 	BlockResampler resampler_;
 
 	std::unique_ptr<EngineContext> ctx_;
-	std::unique_ptr<Song> song_;
 	std::unique_ptr<VstFxHost> fx_;
 	ParamManagerForTimeline paramManager_;
 	FxParamBridge::FxRuntimeSettings runtime_{};

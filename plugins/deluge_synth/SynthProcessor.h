@@ -26,7 +26,6 @@ namespace deluge::vst {
 /// onto the audio thread without reallocating VoicePool or FX delay/grain slabs (§2.4).
 struct ParsedPatchState {
 	std::unique_ptr<EngineContext> scratchCtx;
-	std::unique_ptr<Song> scratchSong;
 	std::unique_ptr<EmbeddedAudioBank> audioBank; // MUST be declared BEFORE sound so sound destructs first
 	std::unique_ptr<VstSound> sound;
 	ParamManagerForTimeline paramManager;
@@ -184,7 +183,6 @@ private:
 
 	// Live engine state (solely mutated on audio thread once prepared)
 	std::unique_ptr<EngineContext> ctx_;
-	std::unique_ptr<Song> song_;
 	std::unique_ptr<EmbeddedAudioBank> liveAudioBank_; // MUST be declared BEFORE sound_ so sound_ destructs first
 	std::unique_ptr<VstSound> sound_;
 	ParamManagerForTimeline paramManager_;
