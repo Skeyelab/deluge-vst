@@ -541,8 +541,9 @@ void SynthProcessor::processInternalChunk(std::span<StereoSample> outAudio,
 	sound_->render(ms, renderSpan, ctx_->reverbMemory.data(), sideChainHitPending);
 
 	// 3. Explicit post-Sound::render Reverb step (§2.6)
-	int32_t revAmpL = ONE_Q31 >> 1;
-	int32_t revAmpR = ONE_Q31 >> 1;
+	// The firmware's reverbOutputVolume in renderReverb() with no sidechain ducking: (2^29 >> 15) * (2^29 >> 14)
+	int32_t revAmpL = 1 << 29;
+	int32_t revAmpR = 1 << 29;
 	if (ctx_->reverbPan != 0) {
 		int32_t panL = 0;
 		int32_t panR = 0;
