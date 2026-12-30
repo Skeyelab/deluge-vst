@@ -29,9 +29,7 @@ int findNextPeakSample(const std::vector<float>& samples, int startIdx, int endI
 
 double measureSyncedDelaySpacingMs(double bpm, SyncLevel fileSyncLevel) {
 	auto ctx = std::make_unique<deluge::vst::EngineContext>();
-	Song song(ctx->song);
 	deluge::vst::ScopedEngineContext scope(*ctx);
-	currentSong = &song;
 
 	juce::AudioPlayHead::PositionInfo pos;
 	pos.setBpm(bpm);
@@ -81,7 +79,6 @@ double measureSyncedDelaySpacingMs(double bpm, SyncLevel fileSyncLevel) {
 	const int echoIdx = findNextPeakSample(captured, impulseSampleIdx + 1000, kTotalSamples - 100, 0.01f);
 	REQUIRE(echoIdx > impulseSampleIdx);
 
-	currentSong = nullptr;
 	return (static_cast<double>(echoIdx - impulseSampleIdx) / 44100.0) * 1000.0;
 }
 
@@ -117,9 +114,7 @@ TEST_CASE("TransportSyncTest: BPM fallback, synced Delay echo spacing, and synce
 	// Synced LFO rate tracking at 120 BPM vs 180 BPM
 	{
 		auto ctx = std::make_unique<deluge::vst::EngineContext>();
-		Song song(ctx->song);
 		deluge::vst::ScopedEngineContext scope(*ctx);
-		currentSong = &song;
 
 		auto sound = std::make_unique<deluge::vst::VstSound>();
 		sound->lfoConfig[LFO1_ID].waveType = LFOType::SAW;
@@ -142,6 +137,5 @@ TEST_CASE("TransportSyncTest: BPM fallback, synced Delay echo spacing, and synce
 		REQUIRE(ratio == Catch::Approx(1.5).margin(0.01));
 
 		sound.reset();
-		currentSong = nullptr;
 	}
 }

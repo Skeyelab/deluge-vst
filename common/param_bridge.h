@@ -76,10 +76,10 @@ public:
 
 	/// Reads dirty APVTS atomic params and applies changes to `sound`, `pm`, `ctx`, and `outputTrimLinear`.
 	/// Only parameters whose float value changed from `lastApplied_` are written, preserving exact XML `q31_t` values.
-	void applyDirtyParamsToEngine(VstSound& sound, ParamManagerForTimeline& pm, EngineContext& ctx, Song& song,
+	void applyDirtyParamsToEngine(VstSound& sound, ParamManagerForTimeline& pm, EngineContext& ctx,
 	                              bool& mpeEnabledOut, float& outputTrimDbOut, bool& arpBypassOut,
 	                              bool& stutterTriggerOut);
-	void applyDirtyParamsToEngine(VstSound& sound, ParamManagerForTimeline& pm, EngineContext& ctx, Song& song,
+	void applyDirtyParamsToEngine(VstSound& sound, ParamManagerForTimeline& pm, EngineContext& ctx,
 	                              bool& mpeEnabledOut, float& outputTrimDbOut, bool& arpBypassOut,
 	                              bool& stutterTriggerOut, bool& patchingInvalidatedOut);
 

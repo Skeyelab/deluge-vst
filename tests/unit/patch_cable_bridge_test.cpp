@@ -140,9 +140,7 @@ TEST_CASE("PatchCableBridgeTest: red-then-green RT-safety with LazyParamNodeVect
 	using namespace deluge::vst;
 
 	auto ctx = std::make_unique<EngineContext>();
-	Song song(ctx->song);
 	ScopedEngineContext scope(*ctx);
-	currentSong = &song;
 
 	auto sound = std::make_unique<VstSound>();
 	ParamManagerForTimeline pm;
@@ -152,7 +150,8 @@ TEST_CASE("PatchCableBridgeTest: red-then-green RT-safety with LazyParamNodeVect
 	REQUIRE(pm.ensureExpressionParamSetExists());
 
 	ModelStackStorage msStorage;
-	auto* ms = setupModelStackWithThreeMainThingsButNoNoteRow(msStorage.raw(), &song, sound.get(), nullptr, &pm);
+	auto* ms = setupModelStackWithThreeMainThingsButNoNoteRow(msStorage.raw(), &ctx->firmwareSong(), sound.get(),
+	                                                          nullptr, &pm);
 	auto* pcs = pm.getPatchCableSet();
 	auto* msPatch = ms->addParamCollectionAndId(pcs, pm.getPatchCableSetSummary(), 0);
 	pcs->setupPatching(msPatch);
@@ -216,11 +215,11 @@ TEST_CASE("PatchCableBridgeTest: red-then-green RT-safety with LazyParamNodeVect
 		{
 			RtAllocGuard guard;
 			bool mod1 = false, mod2 = false, mod3 = false;
-			REQUIRE(bridge.applyCommandToEngine(delCmd, *sound, pm, song, true, mod1));
+			REQUIRE(bridge.applyCommandToEngine(delCmd, *sound, pm, ctx->firmwareSong(), true, mod1));
 			REQUIRE(mod1);
-			REQUIRE(bridge.applyCommandToEngine(upsertCmd, *sound, pm, song, true, mod2));
+			REQUIRE(bridge.applyCommandToEngine(upsertCmd, *sound, pm, ctx->firmwareSong(), true, mod2));
 			REQUIRE(mod2);
-			REQUIRE(bridge.applyCommandToEngine(clearCmd, *sound, pm, song, true, mod3));
+			REQUIRE(bridge.applyCommandToEngine(clearCmd, *sound, pm, ctx->firmwareSong(), true, mod3));
 			REQUIRE(mod3);
 			bridge.publishSnapshot(pm, 1, 3, true);
 		}
