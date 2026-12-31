@@ -306,7 +306,6 @@ void SynthProcessor::releaseResources() {
 	}
 	sustainPedalDown_.fill(false);
 	wasTransportPlaying_ = false;
-	lastSidechainSyncStep_ = -1;
 	lastArpSyncTick_ = -1;
 	chunkPpqAccumulator_ = 0.0;
 	hasConsumedSideChainHit_ = false;
@@ -335,7 +334,6 @@ void SynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
 	// Update transport sync
 	TransportSync::syncFromPlayHead(getPlayHead(), ctx_->transport);
 	if (TransportSync::resyncChunkPosition(ctx_->transport, chunkPpqAccumulator_, wasTransportPlaying_)) {
-		lastSidechainSyncStep_ = -1;
 		lastArpSyncTick_ = -1;
 	}
 
@@ -519,23 +517,9 @@ void SynthProcessor::processInternalChunk(std::span<StereoSample> outAudio,
 	// 2. Render Sound
 	int32_t sideChainHitPending = 0;
 	if (sound_->sideChainSendLevel > 0) {
-		if (sound_->sidechain.syncLevel != SYNC_LEVEL_NONE && ctx_->transport.isPlaying) {
-			uint32_t ticksPerPeriod = std::max<uint32_t>(1u, 3u << (9 - sound_->sidechain.syncLevel));
-			if (sound_->sidechain.syncType == SYNC_TYPE_TRIPLET) {
-				ticksPerPeriod = std::max<uint32_t>(1u, (ticksPerPeriod * 2u) / 3u);
-			}
-			else if (sound_->sidechain.syncType == SYNC_TYPE_DOTTED) {
-				ticksPerPeriod = std::max<uint32_t>(1u, (ticksPerPeriod * 3u) / 2u);
-			}
-			const int64_t tickNow = static_cast<int64_t>(chunkPpqAccumulator_ * 96.0);
-			const int64_t stepIdx = tickNow / static_cast<int64_t>(ticksPerPeriod);
-			if (stepIdx != lastSidechainSyncStep_) {
-				lastSidechainSyncStep_ = stepIdx;
-				sideChainHitPending = sound_->sideChainSendLevel;
-			}
-		}
-		else if (ctx_->sizeLastSideChainHit != 0
-		         && (!hasConsumedSideChainHit_ || ctx_->timeLastSideChainHit != lastConsumedSideChainHitTime_)) {
+		// The notes make the hits. The sidechain's sync only sets how fast it moves (see SideChain::getActualReleaseRate())
+		if (ctx_->sizeLastSideChainHit != 0
+		    && (!hasConsumedSideChainHit_ || ctx_->timeLastSideChainHit != lastConsumedSideChainHitTime_)) {
 			sideChainHitPending = ctx_->sizeLastSideChainHit;
 			lastConsumedSideChainHitTime_ = ctx_->timeLastSideChainHit;
 			hasConsumedSideChainHit_ = true;
@@ -888,7 +872,6 @@ void SynthProcessor::applySnapshotToLiveEngine(ParsedPatchState& snap) {
 	}
 	stutterTrigger_ = false;
 	wasTransportPlaying_ = false;
-	lastSidechainSyncStep_ = -1;
 	lastArpSyncTick_ = -1;
 	hasConsumedSideChainHit_ = false;
 	lastConsumedSideChainHitTime_ = 0;

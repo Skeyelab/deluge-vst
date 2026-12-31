@@ -206,7 +206,6 @@ private:
 	bool arpBypass_{false};
 	bool stutterTrigger_{false};
 	bool wasTransportPlaying_{false};
-	int64_t lastSidechainSyncStep_{-1};
 	int64_t lastArpSyncTick_{-1};
 	double chunkPpqAccumulator_{0.0};
 	uint32_t lastConsumedSideChainHitTime_{0};

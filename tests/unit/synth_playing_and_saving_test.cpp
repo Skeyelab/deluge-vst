@@ -432,3 +432,71 @@ TEST_CASE("SynthGoldenAndStateTest: a note that sounds takes on all of the uniso
 	(void)after(plugin, midi, 8);
 	plugin.releaseResources();
 }
+
+// The engine reused the memory of an earlier key for the new one, and took that key's note for one that was due
+TEST_CASE("SynthGoldenAndStateTest: a key that probability skips is no other note", "[ws4][arp]") {
+	deluge::vst::EngineContext context;
+	deluge::vst::ScopedEngineContext const scope(context);
+	Arpeggiator arpeggiator;
+	ArpeggiatorSettings settings;
+	settings.mode = ArpMode::OFF;
+	settings.noteProbability = 0;
+	std::array<int16_t, kNumExpressionDimensions> const mpe{};
+	auto const press = [&](int32_t note) {
+		ArpReturnInstruction instruction;
+		arpeggiator.noteOn(&settings, note, 100, &instruction, 0, mpe.data());
+		return static_cast<ArpNote*>(arpeggiator.notes.getElementAddress(arpeggiator.notes.getNumElements() - 1));
+	};
+	(void)press(60);
+	ArpNote* const earlier = press(64);
+	earlier->noteCodeOnPostArp[0] = 70;
+	earlier->noteStatus[0] = ArpNoteStatus::PENDING;
+	arpeggiator.notes.deleteAtIndex(1);
+	ArpNote const* const key = press(65);
+	CHECK(key->noteCodeOnPostArp[0] == ARP_NOTE_NONE);
+	CHECK(key->noteStatus[0] == ArpNoteStatus::OFF);
+}
+
+// Sync only sets how fast the sidechain moves on the hardware. The notes make it dip.
+TEST_CASE("SynthGoldenAndStateTest: a synced sidechain dips at the notes, not at every beat", "[ws4][sidechain]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	struct Transport final : juce::AudioPlayHead {
+		double ppq = 0.0;
+		juce::Optional<PositionInfo> getPosition() const override {
+			PositionInfo info;
+			info.setBpm(120.0);
+			info.setPpqPosition(ppq);
+			info.setIsPlaying(true);
+			return info;
+		}
+	} transport;
+	SynthProcessor plugin;
+	plugin.setPlayHead(&transport);
+	plugin.prepareToPlay(44100.0, 512);
+	plugin.getApvts().getParameter("sidechain_duck")->setValueNotifyingHost(1.0f);
+	auto* const sync = plugin.getApvts().getParameter("sidechain_sync");
+	sync->setValueNotifyingHost(sync->convertTo0to1(5.0f)); // eighths
+	ParamDescriptor volume{};
+	volume.setToHaveParamOnly(deluge::modulation::params::GLOBAL_VOLUME_POST_REVERB_SEND);
+	REQUIRE(plugin.pushModCommand(PatchSource::SIDECHAIN, volume.data, 1 << 30));
+	juce::MidiBuffer midi;
+	auto const quietestAndLoudest = [&](int blocks) {
+		std::pair<float, float> levels{1.0f, 0.0f};
+		for (int i = 0; i < blocks; ++i) {
+			float const level = block(plugin, midi);
+			transport.ppq += 512.0 / 44100.0 * 2.0;
+			levels = {std::min(levels.first, level), std::max(levels.second, level)};
+		}
+		return levels;
+	};
+	midi.addEvent(juce::MidiMessage::noteOn(1, 48, juce::uint8(100)), 0);
+	(void)quietestAndLoudest(172);
+	auto const [held, heldTop] = quietestAndLoudest(86);
+	REQUIRE(heldTop > 0.01f);
+	CHECK(held > 0.2f * heldTop);
+	midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+	auto const [dipped, top] = quietestAndLoudest(43);
+	CHECK(dipped < 0.05f * top);
+	plugin.setPlayHead(nullptr);
+	plugin.releaseResources();
+}
