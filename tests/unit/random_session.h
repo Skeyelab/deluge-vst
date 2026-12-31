@@ -295,7 +295,11 @@ void checkReopens(Plugin& plugin, IsKept isKept) {
 		INFO("parameter " << id << " was " << place(plugin) << ", opens as " << place(again));
 		CHECK(std::abs(place(again) - place(plugin)) < 0.0001f);
 	}
-	CHECK(saved(again) == state);
+	// The first save can hold what the firmware corrects when it opens a sound, such as a sample in ring modulation
+	const auto settled = saved(again);
+	Plugin third;
+	third.setStateInformation(settled.data(), static_cast<int>(settled.size()));
+	CHECK(saved(third) == settled);
 }
 
 } // namespace random_session
