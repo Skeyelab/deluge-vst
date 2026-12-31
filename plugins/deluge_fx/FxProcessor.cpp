@@ -749,7 +749,7 @@ void FxProcessor::timerCallback() {
 	if (paramBridge_.isSyncingFromPreset()) {
 		paramBridge_.syncSnapshotToApvtsOnMessageThread(apvts_);
 	}
-	if (!paramBridge_.isSyncingFromPreset() && !presetHandoff_.hasPending()
+	if (!presetHandoff_.hasPending() && !paramBridge_.isSyncingFromPreset()
 	    && !presetHandoff_.hasRetired()) {
 		stopTimer();
 	}

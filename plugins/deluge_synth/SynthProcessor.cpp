@@ -174,7 +174,7 @@ SynthProcessor::SynthProcessor()
 		initializeDefaultPatchOnAudioState();
 	}
 
-	midiScratch_.reserve(BlockResampler::kMaxMidiEvents);
+	midiScratch_.reserve(BlockResampler::kMidiQueueCapacity);
 	resampler_.prepare(BlockResampler::Mode::SynthOutputOnly, 44100.0, 512);
 	setLatencySamples(resampler_.getLatencySamples());
 	updateTailLengthEstimate();
@@ -257,7 +257,7 @@ void SynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 	const int maxBlock = std::max(1, samplesPerBlock);
 	resampler_.prepare(BlockResampler::Mode::SynthOutputOnly, sampleRate, maxBlock);
 	setLatencySamples(resampler_.getLatencySamples());
-	midiScratch_.reserve(BlockResampler::kMaxMidiEvents);
+	midiScratch_.reserve(BlockResampler::kMidiQueueCapacity);
 
 	{
 		ScopedEngineContext scope(*ctx_);
@@ -340,9 +340,6 @@ void SynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
 	// Convert JUCE MidiBuffer into stack/pre-reserved TimedMidiEvent list (zero RT allocations)
 	midiScratch_.clear();
 	for (const auto meta : midiMessages) {
-		if (midiScratch_.size() >= static_cast<std::size_t>(BlockResampler::kMaxMidiEvents)) {
-			break;
-		}
 		const auto msg = meta.getMessage();
 		const auto* raw = msg.getRawData();
 		const int rawSize = msg.getRawDataSize();
@@ -359,7 +356,9 @@ void SynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
 		ev.channel = static_cast<uint8_t>(statusByte & 0x0Fu);
 		ev.data1 = (rawSize >= 2) ? raw[1] : 0u;
 		ev.data2 = (rawSize >= 3) ? raw[2] : 0u;
-		midiScratch_.push_back(ev);
+		if (BlockResampler::hasRoomFor(ev, midiScratch_.size())) {
+			midiScratch_.push_back(ev);
+		}
 	}
 
 	float* outL = buffer.getWritePointer(0);
@@ -889,7 +888,7 @@ void SynthProcessor::applySnapshotToLiveEngine(ParsedPatchState& snap) {
 	for (auto& b : heldPhysicalNotes_) {
 		b.reset();
 	}
-	sustainPedalDown_.fill(false);
+	// The pedal stays as it is: the player's foot doesn't move when the preset changes
 }
 
 void SynthProcessor::applyPendingPresetOnAudioThread() {
@@ -938,8 +937,7 @@ void SynthProcessor::timerCallback() {
 	else if (paramBridge_.hasPendingModeSync()) {
 		paramBridge_.syncModeFiltersToApvtsOnMessageThread(apvts_);
 	}
-	if (!paramBridge_.isSyncingFromPreset() && !paramBridge_.hasPendingModeSync()
-	    && !presetHandoff_.hasPending()
+	if (!presetHandoff_.hasPending() && !paramBridge_.isSyncingFromPreset() && !paramBridge_.hasPendingModeSync()
 	    && !presetHandoff_.hasRetired()
 	    && patchCableBridge_.retiredNodeCountApprox() == 0u) {
 		stopTimer();
@@ -1129,6 +1127,8 @@ void SynthProcessor::resetToInitPatch() {
 }
 
 std::string SynthProcessor::exportDelugeXmlPreset() {
+	// Until APVTS has caught up with the latest loaded preset, it still holds the sound before
+	const bool apvtsIsBehind = presetHandoff_.hasPending() || paramBridge_.isSyncingFromPreset();
 	std::string baseXml;
 	std::array<int8_t, PATTERN_MAX_BUFFER_SIZE> notePatternCopy{};
 	bool notePatternDirty{false};
@@ -1152,9 +1152,9 @@ std::string SynthProcessor::exportDelugeXmlPreset() {
 	if (baseXml.empty()) {
 		return {};
 	}
-	// If APVTS has not yet synced to the latest loaded preset and no local cable, notePattern, or DX7 edit happened,
+	// If APVTS is behind and no local cable, notePattern, or DX7 edit happened,
 	// return the exact loaded XML directly (preserves bit-identical XML export for untouched presets).
-	if (paramBridge_.isSyncingFromPreset() && !effectiveSnap.hasLocalEdits && !notePatternDirty && !dx7Dirty) {
+	if (apvtsIsBehind && !effectiveSnap.hasLocalEdits && !notePatternDirty && !dx7Dirty) {
 		return baseXml;
 	}
 	auto tmpCtx = std::make_unique<EngineContext>();
@@ -1169,7 +1169,7 @@ std::string SynthProcessor::exportDelugeXmlPreset() {
 		tmpSound.reset();
 		return baseXml;
 	}
-	if (!paramBridge_.isSyncingFromPreset()) {
+	if (!apvtsIsBehind) {
 		const bool mpeNow = (apvts_.getRawParameterValue("mpe_enabled")->load(std::memory_order_relaxed) >= 0.5f);
 		const float trimNow = apvts_.getRawParameterValue("output_trim")->load(std::memory_order_relaxed);
 		const bool arpBypassNow = (apvts_.getRawParameterValue("arp_bypass")->load(std::memory_order_relaxed) >= 0.5f);
@@ -1246,6 +1246,7 @@ void SynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
 	std::string patchNameCopy;
 	std::string baseXmlCopy;
 	std::shared_ptr<const EmbeddedAssetArchive> archiveCopy;
+	const bool apvtsIsBehind = presetHandoff_.hasPending() || paramBridge_.isSyncingFromPreset();
 	bool usePendingMeta = false;
 	bool mpeNow = false;
 	float trimNow = 0.0f;
@@ -1261,9 +1262,7 @@ void SynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
 		archiveCopy = cachedAssetArchive_;
 		patchNameCopy = cachedPatchName_;
 		baseXmlCopy = cachedPatchXml_;
-		usePendingMeta = (presetHandoff_.hasPending()
-		                  || paramBridge_.isSyncingFromPreset())
-		                 && pendingWrapperMeta_;
+		usePendingMeta = apvtsIsBehind && pendingWrapperMeta_;
 		if (usePendingMeta) {
 			mpeNow = pendingMpeEnabled_;
 			trimNow = pendingOutputTrimDb_;
@@ -1278,9 +1277,12 @@ void SynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
 	}
 
 	if (!usePendingMeta) {
-		mpeNow = (apvts_.getRawParameterValue("mpe_enabled")->load(std::memory_order_relaxed) >= 0.5f);
+		// A preset without plugin settings turns these two off (see applySnapshotToLiveEngine()) and leaves the rest
+		if (!apvtsIsBehind) {
+			mpeNow = (apvts_.getRawParameterValue("mpe_enabled")->load(std::memory_order_relaxed) >= 0.5f);
+			arpBypassNow = (apvts_.getRawParameterValue("arp_bypass")->load(std::memory_order_relaxed) >= 0.5f);
+		}
 		trimNow = apvts_.getRawParameterValue("output_trim")->load(std::memory_order_relaxed);
-		arpBypassNow = (apvts_.getRawParameterValue("arp_bypass")->load(std::memory_order_relaxed) >= 0.5f);
 		revModel = static_cast<int>(std::lround(apvts_.getRawParameterValue("reverb_model")->load()));
 		revRoom = apvts_.getRawParameterValue("reverb_room")->load();
 		revDamp = apvts_.getRawParameterValue("reverb_damp")->load();
