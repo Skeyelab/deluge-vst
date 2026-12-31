@@ -1,5 +1,5 @@
 # Builds and tests both plugins for Linux, Windows and macOS on every push and pull request, and keeps each as a zip with the layout of
-# the releases. A tag such as v0.2.1 puts the three zips and SHA256SUMS.txt into a draft release, to look over and publish.
+# the releases. A fourth build runs the same tests under the address and undefined-behavior sanitizers. A tag such as v0.2.1 puts the three zips and SHA256SUMS.txt into a draft release, to look over and publish.
 name: build
 
 on:
@@ -28,6 +28,8 @@ jobs:
           - { name: linux-x86_64, os: ubuntu-24.04, preset: linux-release }
           - { name: windows-x64, os: windows-2022, preset: windows-clangcl-release }
           - { name: macos-universal, os: macos-15, preset: macos-release }
+          # Tests only, nothing to download
+          - { name: linux-asan, os: ubuntu-24.04, preset: linux-asan, sanitizers: true }
     env:
       PRESET: ${{ matrix.preset }}
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -112,6 +114,7 @@ jobs:
           key: ccache-${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Pack
+        if: ${{ !matrix.sanitizers }}
         shell: bash
         run: |
           mkdir -p dist/VST3 dist/Standalone dist/patches
@@ -141,6 +144,7 @@ jobs:
           *) zip -qr "$zip" . ;;
           esac
       - uses: actions/upload-artifact@v4
+        if: ${{ !matrix.sanitizers }}
         with:
           name: deluge-vst-${{ matrix.name }}
           path: deluge-vst-*.zip
