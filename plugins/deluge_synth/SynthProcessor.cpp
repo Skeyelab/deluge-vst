@@ -552,7 +552,9 @@ void SynthProcessor::processInternalChunk(std::span<StereoSample> outAudio,
 	for (const auto& voice : sound_->voices()) {
 		voice->justCreated = true;
 	}
-	sound_->render(ms, renderSpan, ctx_->reverbMemory.data(), sideChainHitPending);
+	// Song::renderAudio() sends each track to the reverb at half the level of its dry sound (volumePostFX >> 1)
+	constexpr int32_t kReverbAmountAdjust = (1 << 27) >> 1;
+	sound_->render(ms, renderSpan, ctx_->reverbMemory.data(), sideChainHitPending, kReverbAmountAdjust);
 
 	// 3. Explicit post-Sound::render Reverb step (§2.6)
 	// The firmware's reverbOutputVolume in renderReverb() with no sidechain ducking: (2^29 >> 15) * (2^29 >> 14)
