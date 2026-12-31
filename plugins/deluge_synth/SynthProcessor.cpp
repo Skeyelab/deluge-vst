@@ -280,6 +280,7 @@ void SynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 	drainRetiredSnapshots();
 
 	isPrepared_.store(true, std::memory_order_release);
+	scheduleSyncPollOnMessageThread(); // the audio thread can't ask for it: posting a message may block
 }
 
 void SynthProcessor::releaseResources() {
@@ -341,9 +342,8 @@ void SynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
 	// Convert JUCE MidiBuffer into stack/pre-reserved TimedMidiEvent list (zero RT allocations)
 	midiScratch_.clear();
 	for (const auto meta : midiMessages) {
-		const auto msg = meta.getMessage();
-		const auto* raw = msg.getRawData();
-		const int rawSize = msg.getRawDataSize();
+		const auto* raw = meta.data; // meta.getMessage() would copy, and allocate for a long SysEx
+		const int rawSize = meta.numBytes;
 		if (rawSize <= 0) {
 			continue;
 		}
@@ -385,10 +385,6 @@ void SynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
 		bool patchingInvalidated = false;
 		paramBridge_.applyDirtyParamsToEngine(*sound_, paramManager_, *ctx_, mpeEnabled_, outputTrimDb_,
 		                                      arpBypass_, stutterTrigger_, patchingInvalidated);
-		if (paramBridge_.hasPendingModeSync()) {
-			scheduleSyncPollOnMessageThread();
-		}
-
 		// Drain lock-free modulation matrix commands from UI (and republish snapshot if patching changed)
 		const uint8_t prevUsable = paramManager_.getPatchCableSet()->numUsablePatchCables;
 		const bool drainedPublished = drainPendingModCommandsOnAudioThread();
@@ -838,6 +834,9 @@ std::unique_ptr<ParsedPatchState> SynthProcessor::parseXmlToSnapshot(
 }
 
 void SynthProcessor::applySnapshotToLiveEngine(ParsedPatchState& snap) {
+	if (ctx_->stutterer.isStuttering(sound_.get())) {
+		ctx_->stutterer.endStutter(nullptr); // the loop is of the sound before
+	}
 	swapSoundStateImpl(*snap.sound, *sound_, snap.paramManager, paramManager_, ctx_->firmwareSong(), liveAudioBank_,
 	                   snap.audioBank);
 
@@ -940,7 +939,8 @@ void SynthProcessor::timerCallback() {
 	else if (paramBridge_.hasPendingModeSync()) {
 		paramBridge_.syncModeFiltersToApvtsOnMessageThread(apvts_);
 	}
-	if (!presetHandoff_.hasPending() && !paramBridge_.isSyncingFromPreset() && !paramBridge_.hasPendingModeSync()
+	if (!isPrepared_.load(std::memory_order_acquire) && !presetHandoff_.hasPending()
+	    && !paramBridge_.isSyncingFromPreset() && !paramBridge_.hasPendingModeSync()
 	    && !presetHandoff_.hasRetired()
 	    && patchCableBridge_.retiredNodeCountApprox() == 0u) {
 		stopTimer();
@@ -1462,9 +1462,6 @@ bool SynthProcessor::drainPendingModCommandsOnAudioThread() {
 		sound_->patcher.performInitialPatching(*sound_, paramManager_);
 		sound_->reassessRenderSkippingStatus(ms->addSoundFlags());
 		patchCableBridge_.publishSnapshot(paramManager_, livePresetGen_, appliedCommandSeq_, hasLocalPatchCableEdits_);
-		if (patchCableBridge_.retiredNodeCountApprox() > 0u) {
-			scheduleSyncPollOnMessageThread();
-		}
 		return true;
 	}
 	if (anyProcessed) {

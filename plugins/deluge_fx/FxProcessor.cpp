@@ -211,9 +211,8 @@ void FxProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffe
 		if (midiScratch_.size() >= static_cast<std::size_t>(BlockResampler::kMaxMidiEvents)) {
 			break;
 		}
-		const auto msg = meta.getMessage();
-		const auto* raw = msg.getRawData();
-		const int rawSize = msg.getRawDataSize();
+		const auto* raw = meta.data; // meta.getMessage() would copy, and allocate for a long SysEx
+		const int rawSize = meta.numBytes;
 		if (rawSize <= 0 || raw[0] >= 0xF0u) {
 			continue;
 		}

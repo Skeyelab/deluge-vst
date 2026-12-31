@@ -374,15 +374,16 @@ void BlockResampler::processResampled(const float* inLeft, const float* inRight,
 		// Upsampler warmup was absorbed in reset() and outRing_ starts with internalChunkHost zeros,
 		// so internalSampleCursor_ * (hostSR / 44100) <= hostSampleCursor_ always holds and MIDI
 		// timestamps map directly to round((hostSampleCursor_ + offset) * 44100 / hostSR).
-		const int64_t baseInternalPos = static_cast<int64_t>(
-		    std::llround(static_cast<double>(hostSampleCursor_) * (kInternalSampleRate / hostSampleRate_)));
+		// Round the sum: rounding both parts would move a note by a sample depending on where the block starts.
 		for (const auto& ev : hostMidiEvents) {
 			if (!hasRoomFor(ev, scheduledMidi_.size())) {
 				continue;
 			}
 			const int32_t clampedHostOffset = std::clamp<int32_t>(ev.sampleOffset, 0, numHostSamples - 1);
 			scheduledMidi_.push_back(ScheduledMidiEvent{
-			    .internalSamplePos = baseInternalPos + scaleMidiOffsetToInternal(clampedHostOffset, hostSampleRate_),
+			    .internalSamplePos = static_cast<int64_t>(
+			        std::llround(static_cast<double>(hostSampleCursor_ + clampedHostOffset)
+			                     * (kInternalSampleRate / hostSampleRate_))),
 			    .event = ev,
 			});
 		}
