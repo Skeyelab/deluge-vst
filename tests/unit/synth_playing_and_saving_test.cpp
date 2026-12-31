@@ -2,7 +2,9 @@
 #include "plugins/deluge_synth/SynthProcessor.h"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "dsp/reverb/freeverb/freeverb.hpp"
 #include <algorithm>
+#include <memory>
 #include <catch2/generators/catch_generators.hpp>
 #include <fstream>
 #include <iterator>
@@ -553,4 +555,18 @@ TEST_CASE("SynthGoldenAndStateTest: a key let go in a bypassed or empty block do
 	(void)after(plugin, midi, 1000);
 	CHECK(plugin.getActiveVoiceCount() == 0);
 	plugin.releaseResources();
+}
+
+// The sanitizers stop here if the constructor counts with members that have no value yet
+TEST_CASE("SynthGoldenAndStateTest: Freeverb starts the same whatever its memory held", "[ws4][reverb]") {
+	using deluge::dsp::reverb::Freeverb;
+	auto const memory = std::make_unique<std::byte[]>(sizeof(Freeverb) + alignof(Freeverb));
+	std::fill_n(memory.get(), sizeof(Freeverb) + alignof(Freeverb), std::byte{0xCF}); // about -7e9 as a float
+	void* place = memory.get();
+	std::size_t space = sizeof(Freeverb) + alignof(Freeverb);
+	auto* const reverb = new (std::align(alignof(Freeverb), sizeof(Freeverb), place, space)) Freeverb;
+	Freeverb const other;
+	CHECK(reverb->getRoomSize() == other.getRoomSize());
+	CHECK(reverb->getDamping() == other.getDamping());
+	reverb->~Freeverb();
 }
