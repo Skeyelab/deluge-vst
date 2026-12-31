@@ -41,9 +41,9 @@ void BlockResampler::prepare(Mode mode, double hostSampleRate, int maxHostBlockS
 	outRingL_.assign(kRingCapacity, 0.0f);
 	outRingR_.assign(kRingCapacity, 0.0f);
 
-	scheduledMidi_.reserve(kMaxMidiEvents);
-	chunkMidiScratch_.reserve(kMaxMidiEvents);
-	sliceMidiScratch_.reserve(kMaxMidiEvents);
+	scheduledMidi_.reserve(kMidiQueueCapacity);
+	chunkMidiScratch_.reserve(kMidiQueueCapacity);
+	sliceMidiScratch_.reserve(kMidiQueueCapacity);
 
 	downsamplerL_.reset();
 	downsamplerR_.reset();
@@ -246,7 +246,7 @@ void BlockResampler::runInternalChunk(InternalChunkCallback callback, void* user
 	for (std::size_t i = 0; i < scheduledMidi_.size(); ++i) {
 		const auto& ev = scheduledMidi_[i];
 		if (ev.internalSamplePos < chunkEnd) {
-			if (chunkMidiScratch_.size() < static_cast<std::size_t>(kMaxMidiEvents)) {
+			if (chunkMidiScratch_.size() < static_cast<std::size_t>(kMidiQueueCapacity)) {
 				TimedMidiEvent localEv = ev.event;
 				const int64_t rel = std::clamp<int64_t>(ev.internalSamplePos - chunkStart, 0, kInternalBlockSize - 1);
 				localEv.sampleOffset = static_cast<int32_t>(rel);
@@ -286,8 +286,8 @@ void BlockResampler::process(const float* inLeft, const float* inRight, float* o
 			const int sliceLen = std::min(maxSlice, numHostSamples - offset);
 			sliceMidiScratch_.clear();
 			for (const auto& ev : hostMidiEvents) {
-				if (sliceMidiScratch_.size() >= static_cast<std::size_t>(kMaxMidiEvents)) {
-					break;
+				if (!hasRoomFor(ev, sliceMidiScratch_.size())) {
+					continue;
 				}
 				const int clampedPos = std::clamp<int>(ev.sampleOffset, 0, numHostSamples - 1);
 				if (clampedPos >= offset && clampedPos < offset + sliceLen) {
@@ -332,8 +332,8 @@ void BlockResampler::processAt44100(const float* inLeft, const float* inRight, f
 	// relative to the next internal chunk start `internalSampleCursor_`.
 	const int64_t baseInternalPos = internalSampleCursor_ + static_cast<int64_t>(inCount_);
 	for (const auto& ev : hostMidiEvents) {
-		if (scheduledMidi_.size() >= static_cast<std::size_t>(kMaxMidiEvents)) {
-			break;
+		if (!hasRoomFor(ev, scheduledMidi_.size())) {
+			continue;
 		}
 		const int32_t clampedOffset = std::clamp<int32_t>(ev.sampleOffset, 0, numHostSamples - 1);
 		scheduledMidi_.push_back(ScheduledMidiEvent{
@@ -376,8 +376,8 @@ void BlockResampler::processResampled(const float* inLeft, const float* inRight,
 		const int64_t baseInternalPos = static_cast<int64_t>(
 		    std::llround(static_cast<double>(hostSampleCursor_) * (kInternalSampleRate / hostSampleRate_)));
 		for (const auto& ev : hostMidiEvents) {
-			if (scheduledMidi_.size() >= static_cast<std::size_t>(kMaxMidiEvents)) {
-				break;
+			if (!hasRoomFor(ev, scheduledMidi_.size())) {
+				continue;
 			}
 			const int32_t clampedHostOffset = std::clamp<int32_t>(ev.sampleOffset, 0, numHostSamples - 1);
 			scheduledMidi_.push_back(ScheduledMidiEvent{
@@ -391,8 +391,8 @@ void BlockResampler::processResampled(const float* inLeft, const float* inRight,
 		const int64_t baseInternalPos =
 		    internalSampleCursor_ + static_cast<int64_t>(inCount_) + downLatencyInternal;
 		for (const auto& ev : hostMidiEvents) {
-			if (scheduledMidi_.size() >= static_cast<std::size_t>(kMaxMidiEvents)) {
-				break;
+			if (!hasRoomFor(ev, scheduledMidi_.size())) {
+				continue;
 			}
 			const int32_t clampedHostOffset = std::clamp<int32_t>(ev.sampleOffset, 0, numHostSamples - 1);
 			scheduledMidi_.push_back(ScheduledMidiEvent{
