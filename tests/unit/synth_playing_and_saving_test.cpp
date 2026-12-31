@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 using deluge::vst::SynthProcessor;
@@ -252,5 +253,44 @@ TEST_CASE("SynthGoldenAndStateTest: an offline render in very large blocks finis
 	for (int start = 4096; start < kSize; start += 4096) {
 		CHECK(audio.getMagnitude(0, start, 4096) > 0.001f);
 	}
+	plugin.releaseResources();
+}
+
+TEST_CASE("SynthGoldenAndStateTest: a stutter ends when the preset changes", "[ws4][stutter]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	SynthProcessor plugin;
+	plugin.prepareToPlay(44100.0, 512);
+	juce::MidiBuffer midi;
+	midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+	(void)after(plugin, midi, 20);
+	plugin.getApvts().getParameter("stutter_trig")->setValueNotifyingHost(1.0f);
+	REQUIRE(after(plugin, midi, 100) > 0.001f);
+	plugin.resetToInitPatch(); // and nobody plays
+	plugin.flushPendingPresetForTesting();
+	CHECK(after(plugin, midi, 100) < 0.001f);
+	plugin.releaseResources();
+}
+
+TEST_CASE("SynthGoldenAndStateTest: filter modes that a synth mode changes reach the host without a window",
+          "[ws4][state]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	SynthProcessor plugin;
+	plugin.prepareToPlay(44100.0, 512);
+	juce::Timer::callPendingTimersSynchronously();
+	auto* const lpfMode = dynamic_cast<juce::AudioParameterChoice*>(plugin.getApvts().getParameter("lpf_mode"));
+	auto* const synthMode = dynamic_cast<juce::AudioParameterChoice*>(plugin.getApvts().getParameter("synth_mode"));
+	REQUIRE(lpfMode != nullptr);
+	REQUIRE(synthMode != nullptr);
+	int const before = lpfMode->getIndex();
+	*synthMode = synthMode->choices.indexOf("FM");
+	std::thread([&] {
+		juce::MidiBuffer midi;
+		(void)block(plugin, midi);
+	}).join();
+	for (int i = 0; i < 50 && lpfMode->getIndex() == before; ++i) {
+		juce::Thread::sleep(10);
+		juce::Timer::callPendingTimersSynchronously();
+	}
+	CHECK(lpfMode->getIndex() != before);
 	plugin.releaseResources();
 }
