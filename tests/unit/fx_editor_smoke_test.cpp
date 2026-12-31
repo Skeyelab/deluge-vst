@@ -241,3 +241,53 @@ TEST_CASE("FxEditorSmokeTest: 2x5 10-stage rack, 52/52 UI param coverage, bounds
 	proc->releaseResources();
 	proc.reset();
 }
+
+TEST_CASE("FxEditorTest: the display tells a refused file from a loaded one and names the knob it shows",
+          "[gui][fx_window]") {
+	juce::ScopedJuceInitialiser_GUI juceInit;
+	using namespace deluge::vst;
+
+	auto proc = std::make_unique<FxProcessor>();
+	proc->prepareToPlay(44100.0, 64);
+	std::unique_ptr<juce::AudioProcessorEditor> editor(proc->createEditor());
+	auto* fxEditor = dynamic_cast<FxEditor*>(editor.get());
+	REQUIRE(fxEditor != nullptr);
+	auto expireReadout = [&] {
+		for (int i = 0; i < 20; ++i) {
+			fxEditor->refreshForTesting();
+		}
+	};
+
+	expireReadout();
+	REQUIRE(fxEditor->getReadoutNameForTesting() == "HOST BPM");
+
+	setParamNorm(*proc, "wavefold", 0.42f);
+	REQUIRE(fxEditor->getReadoutNameForTesting() == "WAVEFOLD");
+	REQUIRE(fxEditor->getReadoutForTesting() == "042");
+	setParamNorm(*proc, "fx_volume", 0.3f);
+	REQUIRE(fxEditor->getReadoutNameForTesting() == "POST LEVEL");
+	expireReadout();
+	REQUIRE(fxEditor->getReadoutNameForTesting() == "HOST BPM");
+
+	const std::string before = proc->exportDelugeFxXmlPreset();
+	for (const char* refused : {"", "<delugeFxPreset", "<sound></sound>", "not xml"}) {
+		INFO(refused);
+		fxEditor->loadXmlString(refused);
+		REQUIRE(fxEditor->getReadoutForTesting() == " ERR");
+		REQUIRE(fxEditor->getReadoutNameForTesting() == "PRESET");
+		REQUIRE(proc->exportDelugeFxXmlPreset() == before);
+		expireReadout();
+	}
+
+	// The knobs that move to the new preset must not write over LOAD
+	const auto wavefoldAt = before.find("wavefold=\"");
+	REQUIRE(wavefoldAt != std::string::npos);
+	std::string other = before;
+	other.replace(wavefoldAt + 10, other.find('"', wavefoldAt + 10) - wavefoldAt - 10, "0.9");
+	fxEditor->loadXmlString(other);
+	proc->flushPendingPresetForTesting();
+	fxEditor->refreshForTesting();
+	REQUIRE(proc->getApvts().getRawParameterValue("wavefold")->load() == Catch::Approx(0.9f).margin(0.01));
+	REQUIRE(fxEditor->getReadoutForTesting() == "LOAD");
+	REQUIRE(fxEditor->getReadoutNameForTesting() == "PRESET");
+}
