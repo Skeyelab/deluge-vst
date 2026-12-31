@@ -164,6 +164,26 @@ void letGoOfAllNotes(Sound& sound, ModelStackWithThreeMainThings* modelStack) {
 	sound.allNotesOff(modelStack, sound.getArp());
 }
 
+/// Arp bypass is the plugin's own: the keys stay held, so the arpeggiator goes on with them afterwards. Its notes end, and
+/// the keys sound as themselves instead of as what the arpeggiator last made of them.
+void switchArpBypass(VstSound& sound, ModelStackWithThreeMainThings* modelStack, bool isBypassed) {
+	for (const auto& voice : sound.voices()) {
+		if (voice->envelopes[0].state < EnvelopeStage::RELEASE) {
+			voice->noteOff(modelStack->addSoundFlags());
+		}
+	}
+	auto& arpeggiator = sound.arpeggiator;
+	arpeggiator.active_note.resetPostArpArrays();
+	arpeggiator.active_note.velocity = 0;
+	arpeggiator.glideNoteCodeCurrentlyOnPostArp.fill(ARP_NOTE_NONE);
+	for (int32_t i = 0; isBypassed && i < arpeggiator.notes.getNumElements(); ++i) {
+		auto& key = *static_cast<ArpNote*>(arpeggiator.notes.getElementAddress(i));
+		key.resetPostArpArrays();
+		key.noteCodeOnPostArp[0] = key.inputCharacteristics[util::to_underlying(MIDICharacteristic::NOTE)];
+		key.noteStatus[0] = ArpNoteStatus::PENDING;
+	}
+}
+
 /// Gives part `u` of the notes that sound now a place to start from. Sound::setNumUnison() does so for samples only, and
 /// leaves the others with whatever is in memory. A DX7 part waits for the next note.
 void startUnisonPart(Sound& sound, int32_t u) {
@@ -950,7 +970,7 @@ void SynthParamBridge::applyDirtyParamsToEngine(VstSound& sound, ParamManagerFor
 				ModelStackStorage msStorage;
 				auto* ms = setupModelStackWithThreeMainThingsButNoNoteRow(msStorage.raw(), &song, &sound, nullptr, &pm);
 				if (sound.arpSettings.mode != ArpMode::OFF) {
-					letGoOfAllNotes(sound, ms);
+					switchArpBypass(sound, ms, nextBypass);
 				}
 				sound.reassessRenderSkippingStatus(ms->addSoundFlags());
 			}
