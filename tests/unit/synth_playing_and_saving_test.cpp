@@ -530,3 +530,27 @@ TEST_CASE("SynthGoldenAndStateTest: the arpeggiator is silent once every key is 
 	CHECK(hanging == 0);
 	plugin.releaseResources();
 }
+
+TEST_CASE("SynthGoldenAndStateTest: a key let go in a bypassed or empty block doesn't sound on", "[ws4][midi]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	bool const bypassed = GENERATE(false, true);
+	double const sampleRate = GENERATE(44100.0, 48000.0);
+	SynthProcessor plugin;
+	plugin.prepareToPlay(sampleRate, 512);
+	juce::MidiBuffer midi;
+	midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+	REQUIRE(after(plugin, midi, 20) > 0.001f);
+	midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+	juce::AudioBuffer<float> audio(2, bypassed ? 512 : 0);
+	if (bypassed) {
+		plugin.processBlockBypassed(audio, midi);
+		CHECK(audio.getMagnitude(0, 512) == 0.0f);
+	}
+	else {
+		plugin.processBlock(audio, midi);
+	}
+	midi.clear();
+	(void)after(plugin, midi, 1000);
+	CHECK(plugin.getActiveVoiceCount() == 0);
+	plugin.releaseResources();
+}
