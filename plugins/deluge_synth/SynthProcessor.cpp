@@ -102,6 +102,7 @@ void swapSoundStateImpl(VstSound& src, VstSound& dst, ParamManagerForTimeline& s
 		}
 	}
 	dst.arpSettings.cloneFrom(&src.arpSettings);
+	dst.arpSettings.notePattern = src.arpSettings.notePattern; // cloneFrom() leaves it out
 
 	// Swap Sources metadata, MultiRangeArray buffers, and DX7 patches O(1) without RT alloc/dealloc.
 	for (int s = 0; s < kNumSources; ++s) {
@@ -904,6 +905,7 @@ void SynthProcessor::drainRetiredSnapshots() {
 }
 
 void SynthProcessor::handOffPreset(std::unique_ptr<ParsedPatchState> snap) {
+	paramBridge_.startEditsSinceLoad();
 	presetHandoff_.publish(std::move(snap));
 	if (isPrepared_.load(std::memory_order_acquire)) {
 		scheduleSyncPollOnMessageThread();
@@ -911,6 +913,7 @@ void SynthProcessor::handOffPreset(std::unique_ptr<ParsedPatchState> snap) {
 	}
 	// No audio thread is running (e.g. offline test / suspended host), so apply it here.
 	patchCableBridge_.clearPendingCommandsOnConsumer();
+	heldModCommand_.reset();
 	{
 		ScopedEngineContext scope(*ctx_);
 		applyPendingPresetOnAudioThread();
@@ -1152,9 +1155,10 @@ std::string SynthProcessor::exportDelugeXmlPreset() {
 	if (baseXml.empty()) {
 		return {};
 	}
-	// If APVTS is behind and no local cable, notePattern, or DX7 edit happened,
+	// If APVTS is behind and no local knob, cable, notePattern, or DX7 edit happened,
 	// return the exact loaded XML directly (preserves bit-identical XML export for untouched presets).
-	if (apvtsIsBehind && !effectiveSnap.hasLocalEdits && !notePatternDirty && !dx7Dirty) {
+	if (apvtsIsBehind && !paramBridge_.hasEditsSinceLoad() && !effectiveSnap.hasLocalEdits && !notePatternDirty
+	    && !dx7Dirty) {
 		return baseXml;
 	}
 	auto tmpCtx = std::make_unique<EngineContext>();
@@ -1169,7 +1173,7 @@ std::string SynthProcessor::exportDelugeXmlPreset() {
 		tmpSound.reset();
 		return baseXml;
 	}
-	if (!apvtsIsBehind) {
+	{
 		const bool mpeNow = (apvts_.getRawParameterValue("mpe_enabled")->load(std::memory_order_relaxed) >= 0.5f);
 		const float trimNow = apvts_.getRawParameterValue("output_trim")->load(std::memory_order_relaxed);
 		const bool arpBypassNow = (apvts_.getRawParameterValue("arp_bypass")->load(std::memory_order_relaxed) >= 0.5f);
@@ -1177,7 +1181,7 @@ std::string SynthProcessor::exportDelugeXmlPreset() {
 		SynthParamBridge tmpBridge;
 		tmpBridge.bind(apvts_);
 		tmpBridge.snapshotFromEngine(*tmpSound, tmpPm, *tmpCtx, mpeNow, trimNow, arpBypassNow, false);
-		tmpBridge.markSyncedForExport();
+		tmpBridge.markSyncedForExport(apvtsIsBehind ? &paramBridge_ : nullptr);
 		bool dummyMpe = mpeNow;
 		float dummyTrim = trimNow;
 		bool dummyArp = arpBypassNow;
@@ -1243,76 +1247,47 @@ void SynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
 	std::lock_guard<std::mutex> stateLock(nonRtStateMutex_);
 	drainRetiredSnapshots();
 
-	std::string patchNameCopy;
-	std::string baseXmlCopy;
-	std::shared_ptr<const EmbeddedAssetArchive> archiveCopy;
 	const bool apvtsIsBehind = presetHandoff_.hasPending() || paramBridge_.isSyncingFromPreset();
-	bool usePendingMeta = false;
+	std::string patchNameCopy;
+	std::shared_ptr<const EmbeddedAssetArchive> archiveCopy;
+	const auto hostValue = [this](const char* id) {
+		return apvts_.getRawParameterValue(id)->load(std::memory_order_relaxed);
+	};
+	// A preset without plugin settings turns MPE and arp bypass off (see applySnapshotToLiveEngine()) and leaves the rest
 	bool mpeNow = false;
-	float trimNow = 0.0f;
+	float trimNow = hostValue("output_trim");
 	bool arpBypassNow = false;
-	int revModel = 1;
-	float revRoom = 0.6f;
-	float revDamp = 0.72f;
-	float revWidth = 1.0f;
-	float revHpf = 0.0f;
-	float revLpf = 1.0f;
+	int revModel = static_cast<int>(std::lround(hostValue("reverb_model")));
+	float revRoom = hostValue("reverb_room");
+	float revDamp = hostValue("reverb_damp");
+	float revWidth = hostValue("reverb_width");
+	float revHpf = hostValue("reverb_hpf");
+	float revLpf = hostValue("reverb_lpf");
+	const auto hostHasLatest = [&](const char* id) { return !apvtsIsBehind || paramBridge_.isEditedSinceLoad(id); };
 	{
 		std::lock_guard<std::mutex> lock(stateSnapshotMutex_);
 		archiveCopy = cachedAssetArchive_;
 		patchNameCopy = cachedPatchName_;
-		baseXmlCopy = cachedPatchXml_;
-		usePendingMeta = apvtsIsBehind && pendingWrapperMeta_;
-		if (usePendingMeta) {
+		if (apvtsIsBehind && pendingWrapperMeta_) {
 			mpeNow = pendingMpeEnabled_;
-			trimNow = pendingOutputTrimDb_;
 			arpBypassNow = pendingArpBypass_;
-			revModel = pendingReverbModel_;
-			revRoom = pendingReverbRoom_;
-			revDamp = pendingReverbDamp_;
-			revWidth = pendingReverbWidth_;
-			revHpf = pendingReverbHpf_;
-			revLpf = pendingReverbLpf_;
+			trimNow = hostHasLatest("output_trim") ? trimNow : pendingOutputTrimDb_;
+			revModel = hostHasLatest("reverb_model") ? revModel : pendingReverbModel_;
+			revRoom = hostHasLatest("reverb_room") ? revRoom : pendingReverbRoom_;
+			revDamp = hostHasLatest("reverb_damp") ? revDamp : pendingReverbDamp_;
+			revWidth = hostHasLatest("reverb_width") ? revWidth : pendingReverbWidth_;
+			revHpf = hostHasLatest("reverb_hpf") ? revHpf : pendingReverbHpf_;
+			revLpf = hostHasLatest("reverb_lpf") ? revLpf : pendingReverbLpf_;
 		}
 	}
-
-	if (!usePendingMeta) {
-		// A preset without plugin settings turns these two off (see applySnapshotToLiveEngine()) and leaves the rest
-		if (!apvtsIsBehind) {
-			mpeNow = (apvts_.getRawParameterValue("mpe_enabled")->load(std::memory_order_relaxed) >= 0.5f);
-			arpBypassNow = (apvts_.getRawParameterValue("arp_bypass")->load(std::memory_order_relaxed) >= 0.5f);
-		}
-		trimNow = apvts_.getRawParameterValue("output_trim")->load(std::memory_order_relaxed);
-		revModel = static_cast<int>(std::lround(apvts_.getRawParameterValue("reverb_model")->load()));
-		revRoom = apvts_.getRawParameterValue("reverb_room")->load();
-		revDamp = apvts_.getRawParameterValue("reverb_damp")->load();
-		revWidth = apvts_.getRawParameterValue("reverb_width")->load();
-		revHpf = apvts_.getRawParameterValue("reverb_hpf")->load();
-		revLpf = apvts_.getRawParameterValue("reverb_lpf")->load();
+	if (hostHasLatest("mpe_enabled")) {
+		mpeNow = hostValue("mpe_enabled") >= 0.5f;
+	}
+	if (hostHasLatest("arp_bypass")) {
+		arpBypassNow = hostValue("arp_bypass") >= 0.5f;
 	}
 
-	std::string soundXml;
-	{
-		bool hasPendingEdits = false;
-		{
-			std::lock_guard<std::mutex> lock(stateSnapshotMutex_);
-			for (const auto& ed : dx7Shadow_) {
-				if (ed.dirtyEngineMode || ed.dirtyOpMask || ed.dirtyFeedback) {
-					hasPendingEdits = true;
-					break;
-				}
-			}
-			const auto effSnap = buildEffectiveSnapshotLocked();
-			hasPendingEdits = hasPendingEdits || notePatternModified_ || effSnap.hasLocalEdits;
-		}
-		if (presetHandoff_.hasPending() && !hasPendingEdits) {
-			soundXml = baseXmlCopy;
-		}
-		else {
-			soundXml = exportDelugeXmlPreset();
-		}
-	}
-
+	const std::string soundXml = exportDelugeXmlPreset();
 	std::string body = soundXml;
 	if (auto pos = body.find("<sound"); pos != std::string::npos) {
 		body = body.substr(pos);
@@ -1451,7 +1426,19 @@ bool SynthProcessor::drainPendingModCommandsOnAudioThread() {
 	bool anyModified = false;
 	bool anyProcessed = false;
 	ModCommand cmd;
-	while (patchCableBridge_.popCommand(cmd)) {
+	const auto next = [&] {
+		if (heldModCommand_) {
+			cmd = *std::exchange(heldModCommand_, std::nullopt);
+			return true;
+		}
+		return patchCableBridge_.popCommand(cmd);
+	};
+	while (next()) {
+		if (cmd.presetGen > livePresetGen_) {
+			// The preset was loaded after this block had looked for one: keep its first edit until it's taken
+			heldModCommand_ = cmd;
+			break;
+		}
 		if (cmd.presetGen != livePresetGen_) {
 			continue;
 		}

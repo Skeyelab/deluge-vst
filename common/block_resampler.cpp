@@ -278,8 +278,9 @@ void BlockResampler::process(const float* inLeft, const float* inRight, float* o
 	}
 
 	// Slice host blocks exceeding maxHostBlockSize_ into sub-blocks <= maxHostBlockSize_
-	// so r8brain scratch buffers and ring capacities never overflow or stall.
-	const int maxSlice = std::max(1, maxHostBlockSize_);
+	// so r8brain scratch buffers and ring capacities never overflow or stall. A host may announce more than the rings
+	// hold for an offline render, so stay well below that too.
+	const int maxSlice = std::clamp(maxHostBlockSize_, 1, static_cast<int>(kRingCapacity / 4));
 	if (numHostSamples > maxSlice) {
 		int offset = 0;
 		while (offset < numHostSamples) {

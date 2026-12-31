@@ -790,6 +790,7 @@ Error FxProcessor::loadDelugeFxXmlPreset(std::string_view xml) {
 		std::lock_guard<std::mutex> lock(stateCacheMutex_);
 		cachedFxXml_ = snap->serializedXml;
 	}
+	paramBridge_.startEditsSinceLoad();
 	presetHandoff_.publish(std::move(snap));
 	if (isPrepared_.load(std::memory_order_acquire)) {
 		scheduleSyncPollOnMessageThread();
@@ -843,12 +844,14 @@ void FxProcessor::resetToNeutral() {
 }
 
 std::string FxProcessor::exportDelugeFxXmlPreset() {
+	// Until APVTS has caught up with the latest loaded preset, it still holds the settings before
+	const bool apvtsIsBehind = presetHandoff_.hasPending() || paramBridge_.isSyncingFromPreset();
 	std::string baseXml;
 	{
 		std::lock_guard<std::mutex> lock(stateCacheMutex_);
 		baseXml = cachedFxXml_;
 	}
-	if (presetHandoff_.hasPending() || paramBridge_.isSyncingFromPreset()) {
+	if (apvtsIsBehind && !paramBridge_.hasEditsSinceLoad()) {
 		return baseXml;
 	}
 	auto snap = parseFxXmlToSnapshot(baseXml);
@@ -860,7 +863,7 @@ std::string FxProcessor::exportDelugeFxXmlPreset() {
 	FxParamBridge tmpBridge;
 	tmpBridge.bind(apvts_);
 	tmpBridge.snapshotFromEngine(*snap->fxHost, snap->paramManager, *snap->scratchCtx, snap->runtime);
-	tmpBridge.markSyncedForExport();
+	tmpBridge.markSyncedForExport(apvtsIsBehind ? &paramBridge_ : nullptr);
 	tmpBridge.applyDirtyParamsToEngine(*snap->fxHost, snap->paramManager, *snap->scratchCtx, snap->runtime);
 
 	std::string out = serializeFxDoc(*snap->fxHost, snap->paramManager, *snap->scratchCtx,
