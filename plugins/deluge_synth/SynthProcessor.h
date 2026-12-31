@@ -176,6 +176,7 @@ private:
 	                          std::span<const BlockResampler::TimedMidiEvent> chunkEvents);
 	/// The level the reverb comes back at, dipping with the sound's own sidechain.
 	int32_t renderReverbSidechain(int32_t sideChainHitPending, std::size_t numSamples);
+	void releaseKey(ModelStackWithThreeMainThings* ms, int note);
 	void handleMidiEvent(const BlockResampler::TimedMidiEvent& ev, ModelStackWithThreeMainThings* ms);
 	void applyPendingPresetOnAudioThread();
 	/// Queues the preset for the audio thread, or applies it here when audio is stopped. Caller holds nonRtStateMutex_.

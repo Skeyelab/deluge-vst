@@ -601,6 +601,14 @@ int32_t SynthProcessor::renderReverbSidechain(int32_t sideChainHitPending, std::
 	    static_cast<int64_t>(positivePatchedValue >> 15) * (positivePatchedValue >> 14), 2147483647));
 }
 
+void SynthProcessor::releaseKey(ModelStackWithThreeMainThings* ms, int note) {
+	sound_->noteOff(ms, note);
+	// When it plays the lowest key in place of the one whose turn it is, the arpeggiator doesn't end that note with its key
+	if (sound_->arpSettings.mode != ArpMode::OFF && !sound_->arpeggiator.hasAnyInputNotesActive()) {
+		sound_->allNotesOff(ms);
+	}
+}
+
 void SynthProcessor::handleMidiEvent(const BlockResampler::TimedMidiEvent& ev, ModelStackWithThreeMainThings* ms) {
 	const uint8_t msgType = ev.status & 0xF0u;
 	const uint8_t ch = ev.channel & 0x0Fu;
@@ -612,7 +620,7 @@ void SynthProcessor::handleMidiEvent(const BlockResampler::TimedMidiEvent& ev, M
 		// If this note was sustained via pedal, retrigger cleanly by releasing the sustained state first
 		if (sustainedNotes_[ch].test(static_cast<std::size_t>(note))) {
 			sustainedNotes_[ch].reset(static_cast<std::size_t>(note));
-			sound_->noteOff(ms, note);
+			releaseKey(ms, note);
 		}
 		const int16_t* mpePtr = mpeEnabled_ ? channelMpeValues_[ch].data() : zeroMPEValues;
 		sound_->noteOn(ms, note, mpePtr, 0, 0, 0, static_cast<int32_t>(ev.data2), fromChan);
@@ -624,7 +632,7 @@ void SynthProcessor::handleMidiEvent(const BlockResampler::TimedMidiEvent& ev, M
 			sustainedNotes_[ch].set(static_cast<std::size_t>(note));
 		}
 		else {
-			sound_->noteOff(ms, note);
+			releaseKey(ms, note);
 		}
 	}
 	else if (msgType == 0xE0u) { // Pitch Bend
@@ -666,7 +674,7 @@ void SynthProcessor::handleMidiEvent(const BlockResampler::TimedMidiEvent& ev, M
 					if (sustainedNotes_[ch].test(static_cast<std::size_t>(note))) {
 						sustainedNotes_[ch].reset(static_cast<std::size_t>(note));
 						if (!heldPhysicalNotes_[ch].test(static_cast<std::size_t>(note))) {
-							sound_->noteOff(ms, note);
+							releaseKey(ms, note);
 						}
 					}
 				}
