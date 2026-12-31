@@ -1215,6 +1215,11 @@ std::string SynthProcessor::exportDelugeXmlPreset() {
 		bool dummyArp = arpBypassNow;
 		bool dummyStut = false;
 		tmpBridge.applyDirtyParamsToEngine(*tmpSound, tmpPm, *tmpCtx, dummyMpe, dummyTrim, dummyArp, dummyStut);
+		// Going into or out of FM has just switched the filters, as it did when the user went there. What they have chosen
+		// since then stands, unless the host is yet to hear of that switch.
+		if (!paramBridge_.hasPendingModeSync()) {
+			tmpBridge.applyFilterModes(*tmpSound, apvtsIsBehind ? &paramBridge_ : nullptr);
+		}
 	}
 
 	if (notePatternDirty) {
