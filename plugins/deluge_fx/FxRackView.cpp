@@ -133,7 +133,7 @@ FxRackView::FxRackView(FxProcessor& processor) : processor_(processor) {
 				p->setValueNotifyingHost(active ? 1.0f : 0.0f);
 			}
 			if (onParamReadout) {
-				onParamReadout(active ? "HOLD" : " OFF");
+				onParamReadout("STUTTER", active ? "HOLD" : " OFF");
 			}
 			refreshVisualizers();
 		};
@@ -282,7 +282,7 @@ void FxRackView::emitKnobReadout(ui::DelugeKnob& knob) {
 	}
 	const double val = knob.slider().getValue();
 	const int pct = static_cast<int>(std::lround(knob.slider().valueToProportionOfLength(val) * 100.0));
-	onParamReadout(juce::String(pct).paddedLeft('0', 3));
+	onParamReadout(knob.getLabelText(), juce::String(pct).paddedLeft('0', 3));
 }
 
 void FxRackView::updateTelemetry(uint16_t stageActiveMask, float compGrDb, float sidechainDuckGain) {

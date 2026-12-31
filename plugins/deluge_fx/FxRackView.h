@@ -34,7 +34,7 @@ public:
 	[[nodiscard]] std::vector<std::string> collectUiBoundParamIds() const;
 
 	/// Optional hover/value readout callback for the top hardware 7-segment display.
-	std::function<void(const juce::String&)> onParamReadout;
+	std::function<void(const juce::String& name, const juce::String& segText)> onParamReadout;
 
 	// Programmatic test accessors
 	[[nodiscard]] uint16_t getLastStageActiveMask() const noexcept { return lastStageActiveMask_; }
