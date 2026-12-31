@@ -294,3 +294,25 @@ TEST_CASE("SynthGoldenAndStateTest: filter modes that a synth mode changes reach
 	CHECK(lpfMode->getIndex() != before);
 	plugin.releaseResources();
 }
+
+TEST_CASE("SynthGoldenAndStateTest: Freeverb keeps the reverb filter settings it doesn't use", "[ws4][state][reverb]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	SynthProcessor plugin;
+	plugin.prepareToPlay(44100.0, 512);
+	juce::MidiBuffer midi;
+	plugin.getApvts().getParameter("reverb_model")->setValueNotifyingHost(0.0f);
+	plugin.getApvts().getParameter("reverb_hpf")->setValueNotifyingHost(0.3f);
+	plugin.getApvts().getParameter("reverb_lpf")->setValueNotifyingHost(0.6f);
+	(void)block(plugin, midi);
+	juce::MemoryBlock project;
+	plugin.getStateInformation(project);
+	SynthProcessor reopened;
+	reopened.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+	reopened.prepareToPlay(44100.0, 512);
+	(void)block(reopened, midi);
+	reopened.flushPendingPresetForTesting();
+	CHECK(reopened.getApvts().getParameter("reverb_hpf")->getValue() == Catch::Approx(0.3f).margin(0.001));
+	CHECK(reopened.getApvts().getParameter("reverb_lpf")->getValue() == Catch::Approx(0.6f).margin(0.001));
+	plugin.releaseResources();
+	reopened.releaseResources();
+}
