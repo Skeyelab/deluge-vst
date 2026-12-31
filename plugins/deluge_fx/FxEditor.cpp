@@ -284,6 +284,7 @@ void FxEditor::filesDropped(const juce::StringArray& files, int, int) {
 }
 
 void FxEditor::loadXmlString(const juce::String& xml) {
+	rackView_->setResetArmed(false);
 	const bool loaded = processor_.loadDelugeFxXmlPreset(xml.toStdString()) == Error::NONE;
 	showReadout("PRESET", loaded ? "LOAD" : " ERR");
 }
