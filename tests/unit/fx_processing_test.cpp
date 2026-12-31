@@ -1083,3 +1083,36 @@ TEST_CASE("FxProcessingTest: the sidechain ducks on the sample of its hit", "[ws
 		CHECK(firstDip(render(rig, -1), 10000) == 22050 + rig.fx.getLatencySamples());
 	}
 }
+
+TEST_CASE("FxProcessingTest: the reverb dips with the sidechain", "[ws5][fx][reverb][sidechain_sync]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	SidechainRig rig;
+	rig.playHead.playing = false;
+	setParamNorm(rig.fx, "sidechain_midi_trig", 1.0f);
+	setParamNorm(rig.fx, "reverb_amount", 1.0f);
+	juce::Random noise(1);
+	const auto level = [&](int blocks, float in, bool hit) {
+		juce::AudioBuffer<float> audio(2, 64);
+		for (int b = 0; b < blocks; ++b) {
+			for (int i = 0; i < 64; ++i) {
+				audio.setSample(0, i, in * (noise.nextFloat() * 2.0f - 1.0f));
+				audio.setSample(1, i, in * (noise.nextFloat() * 2.0f - 1.0f));
+			}
+			juce::MidiBuffer midi;
+			if (hit && b == 0) {
+				midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(127)), 0);
+			}
+			rig.fx.processBlock(audio, midi);
+		}
+		return audio.getMagnitude(0, 64);
+	};
+	(void)level(400, 0.5f, false);
+	const float ringing = level(10, 0.0f, false); // only the reverb is left
+	REQUIRE(ringing > 0.001f);
+	float quietest = ringing;
+	(void)level(1, 0.0f, true);
+	for (int i = 0; i < 30; ++i) {
+		quietest = std::min(quietest, level(1, 0.0f, false));
+	}
+	CHECK(quietest < 0.05f * ringing);
+}
