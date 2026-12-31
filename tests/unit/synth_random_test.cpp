@@ -51,7 +51,20 @@ TEST_CASE("SynthRandomTest: a wild session leaves no note hanging and saves what
 		CHECK(audio.badSamples == 0);
 		CHECK(deluge::vst::getRtAllocViolationCount() == 0);
 		CHECK(deluge::vst::getRtDeallocViolationCount() == 0);
-		random_session::checkReopens(plugin);
+		random_session::checkReopens(plugin, [&plugin](const juce::String& id) {
+			const auto choice = [&plugin](const char* of) {
+				return static_cast<int>(plugin.getApvts().getRawParameterValue(of)->load());
+			};
+			const bool isFm = choice("synth_mode") == static_cast<int>(SynthMode::FM);
+			for (const char* osc : {"osc1", "osc2"}) {
+				// A wavetable, sample or DX7 patch can't be chosen unless one is loaded, and FM has sines only
+				const bool isLoaded = choice((std::string(osc) + "_type").c_str()) >= 6;
+				if (id.startsWith(osc) && ((isFm && id.endsWith("_type")) || (isLoaded && !isFm))) {
+					return false;
+				}
+			}
+			return isFm || id != "mod2_to_mod1";
+		});
 
 		// A long release isn't a hanging note
 		for (const char* id : {"env1_release", "env2_release", "env3_release", "env4_release"}) {

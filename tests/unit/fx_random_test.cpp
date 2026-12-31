@@ -26,7 +26,7 @@ TEST_CASE("FxRandomTest: a wild session ends in silence and saves what it plays"
 		CHECK(audio.badSamples == 0);
 		CHECK(deluge::vst::getRtAllocViolationCount() == 0);
 		CHECK(deluge::vst::getRtDeallocViolationCount() == 0);
-		random_session::checkReopens(plugin);
+		random_session::checkReopens(plugin, [](const juce::String&) { return true; });
 
 		plugin.resetToNeutral();
 		plugin.flushPendingPresetForTesting();

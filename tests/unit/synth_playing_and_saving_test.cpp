@@ -350,3 +350,85 @@ TEST_CASE("SynthGoldenAndStateTest: the reverb dips with the sound's sidechain",
 	auto const [steady, top] = dip(0.0f);
 	CHECK(steady > 0.2f * top);
 }
+
+// The arpeggiator plays other notes than the keys, so a key that is let go after it was switched off finds none of them
+TEST_CASE("SynthGoldenAndStateTest: no note hangs when the arpeggiator is switched while keys are held", "[ws4][arp]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	char const* const id = GENERATE("arp_mode", "arp_bypass");
+	bool const mono = GENERATE(false, true);
+	SynthProcessor plugin;
+	plugin.prepareToPlay(44100.0, 512);
+	plugin.getApvts().getParameter("arp_octaves")->setValueNotifyingHost(1.0f);
+	plugin.getApvts().getParameter("arp_mode")->setValueNotifyingHost(1.0f);
+	if (mono) {
+		auto* const polyphony = plugin.getApvts().getParameter("polyphony");
+		polyphony->setValueNotifyingHost(polyphony->convertTo0to1(static_cast<float>(util::to_underlying(PolyphonyMode::MONO))));
+	}
+	juce::MidiBuffer midi;
+	(void)block(plugin, midi);
+	midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+	midi.addEvent(juce::MidiMessage::noteOn(1, 64, juce::uint8(100)), 0);
+	for (int i = 0; i < 400 && plugin.getActiveVoiceCount() == 0; ++i) {
+		(void)block(plugin, midi, 64);
+	}
+	(void)after(plugin, midi, 40);
+	for (int i = 0; i < 400 && plugin.getActiveVoiceCount() == 0; ++i) {
+		(void)block(plugin, midi, 64);
+	}
+	REQUIRE(plugin.getActiveVoiceCount() > 0);
+	plugin.getApvts().getParameter(id)->setValueNotifyingHost(id == std::string("arp_mode") ? 0.0f : 1.0f);
+	(void)block(plugin, midi);
+	midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+	midi.addEvent(juce::MidiMessage::noteOff(1, 64), 0);
+	(void)after(plugin, midi, 1000);
+	CHECK(plugin.getActiveVoiceCount() == 0);
+	plugin.releaseResources();
+}
+
+TEST_CASE("SynthGoldenAndStateTest: filters switched on in FM are still on when the project is opened", "[ws4][state]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	SynthProcessor plugin;
+	plugin.prepareToPlay(44100.0, 512);
+	juce::MidiBuffer midi;
+	(void)block(plugin, midi);
+	auto const choose = [&](char const* id, int choice) {
+		auto* const parameter = plugin.getApvts().getParameter(id);
+		parameter->setValueNotifyingHost(parameter->convertTo0to1(static_cast<float>(choice)));
+		(void)block(plugin, midi);
+		for (int i = 0; i < 50 && plugin.getParamBridge().hasPendingModeSync(); ++i) {
+			juce::Thread::sleep(10);
+			juce::Timer::callPendingTimersSynchronously();
+		}
+		(void)block(plugin, midi);
+	};
+	choose("synth_mode", util::to_underlying(SynthMode::FM));
+	REQUIRE(plugin.getApvts().getRawParameterValue("lpf_mode")->load() == 5.0f); // FM starts with both off
+	choose("lpf_mode", 1);
+	choose("hpf_mode", 2);
+	juce::MemoryBlock project;
+	plugin.getStateInformation(project);
+	SynthProcessor reopened;
+	reopened.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+	CHECK(reopened.getApvts().getRawParameterValue("lpf_mode")->load() == 1.0f);
+	CHECK(reopened.getApvts().getRawParameterValue("hpf_mode")->load() == 2.0f);
+	plugin.releaseResources();
+}
+
+TEST_CASE("SynthGoldenAndStateTest: a note that sounds takes on all of the unison at once", "[ws4][unison]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	char const* const preset = GENERATE("va_subtractive_lead.xml", "fm_bass.xml", "dx7_epiano.xml");
+	SynthProcessor plugin;
+	REQUIRE(plugin.loadDelugeXmlPreset(fixtureText(preset), "Unison") == Error::NONE);
+	plugin.prepareToPlay(44100.0, 512);
+	juce::MidiBuffer midi;
+	auto* const unison = plugin.getApvts().getParameter("unison_num");
+	unison->setValueNotifyingHost(0.0f);
+	(void)block(plugin, midi);
+	midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+	(void)after(plugin, midi, 4);
+	unison->setValueNotifyingHost(1.0f);
+	CHECK(after(plugin, midi, 8) > 0.0001f);
+	midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+	(void)after(plugin, midi, 8);
+	plugin.releaseResources();
+}

@@ -267,13 +267,18 @@ void run(Plugin& plugin, Audio& audio, Dice& dice, int steps, Act act) {
 	}
 	audio.finish();
 	plugin.flushPendingPresetForTesting();
+	for (int i = 0; i < 5; ++i) { // the host hears of what the plugin changed by itself
+		juce::Thread::sleep(40);
+		juce::Timer::callPendingTimersSynchronously();
+	}
 	CHECK(broken == 0);
 	CHECK(saves > 0);
 }
 
 /// What is saved opens as the same settings, and saves as the same again.
-template <typename Plugin>
-void checkReopens(Plugin& plugin) {
+/// `isKept(id)` is false for what the sound has no use for now, which the Deluge's files leave out.
+template <typename Plugin, typename IsKept>
+void checkReopens(Plugin& plugin, IsKept isKept) {
 	const auto state = saved(plugin);
 	Plugin again;
 	again.setStateInformation(state.data(), static_cast<int>(state.size()));
@@ -284,8 +289,8 @@ void checkReopens(Plugin& plugin) {
 			return parameter->convertTo0to1(parameter->convertFrom0to1(parameter->getValue()));
 		};
 		const auto id = dynamic_cast<juce::AudioProcessorParameterWithID*>(plugin.getParameters()[i])->paramID;
-		if (id == "stutter_trig") {
-			continue; // held, not set
+		if (id == "stutter_trig" || !isKept(id)) { // the first is held, not set
+			continue;
 		}
 		INFO("parameter " << id << " was " << place(plugin) << ", opens as " << place(again));
 		CHECK(std::abs(place(again) - place(plugin)) < 0.0001f);
