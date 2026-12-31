@@ -500,3 +500,33 @@ TEST_CASE("SynthGoldenAndStateTest: a synced sidechain dips at the notes, not at
 	plugin.setPlayHead(nullptr);
 	plugin.releaseResources();
 }
+
+TEST_CASE("SynthGoldenAndStateTest: the arpeggiator is silent once every key is up", "[ws4][arp]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	SynthProcessor plugin;
+	plugin.prepareToPlay(44100.0, 512);
+	plugin.getApvts().getParameter("env1_release")->setValueNotifyingHost(0.0f);
+	plugin.getApvts().getParameter("arp_gate")->setValueNotifyingHost(1.0f);
+	// The lowest key sounds in place of the one whose turn it is
+	plugin.getApvts().getParameter("arp_bass_prob")->setValueNotifyingHost(1.0f);
+	plugin.getApvts().getParameter("arp_mode")->setValueNotifyingHost(1.0f);
+	juce::MidiBuffer midi;
+	(void)block(plugin, midi);
+	std::array<int, 4> keys{60, 64, 67, 71};
+	int hanging = 0;
+	for (int round = 0; round < 96; ++round) {
+		std::next_permutation(keys.begin(), keys.end());
+		for (int const key : keys) {
+			midi.addEvent(juce::MidiMessage::noteOn(1, key, juce::uint8(100)), 0);
+		}
+		(void)after(plugin, midi, 5 + 7 * (round % 11));
+		for (int const key : keys) {
+			midi.addEvent(juce::MidiMessage::noteOff(1, key), 0);
+			(void)block(plugin, midi, 1 + round % 3);
+		}
+		(void)after(plugin, midi, 60);
+		hanging += plugin.getActiveVoiceCount();
+	}
+	CHECK(hanging == 0);
+	plugin.releaseResources();
+}
