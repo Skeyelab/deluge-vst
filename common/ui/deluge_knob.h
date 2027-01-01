@@ -1,6 +1,7 @@
 #pragma once
 
 #include "definitions_cxx.hpp"
+#include "common/ui/wheel_scrolling.h"
 #include <array>
 #include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -98,7 +99,7 @@ private:
 	bool bipolar_{false};
 	bool dimmedUnavailable_{false};
 
-	juce::Slider slider_;
+	WheelSlider slider_;
 	std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment_;
 	std::vector<ModSlotInfo> modSlots_;
 	juce::Rectangle<float> labelRect_;

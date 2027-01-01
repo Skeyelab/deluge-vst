@@ -3,6 +3,7 @@
 #include "common/patch_cable_bridge.h"
 #include "common/ui/deluge_theme.h"
 #include "common/ui/mod_source_pill.h"
+#include "common/ui/wheel_scrolling.h"
 #include "plugins/deluge_synth/SynthProcessor.h"
 #include <array>
 #include <functional>
@@ -67,7 +68,7 @@ private:
 		ui::ModSourcePill sourcePill;
 		juce::ComboBox destCombo;
 		juce::TextButton polButton{"BI"};
-		juce::Slider depthSlider;
+		ui::WheelSlider depthSlider;
 		juce::Label depthModLabel;
 		juce::TextButton deleteButton{"X"};
 		bool updatingControls{false};
@@ -117,7 +118,7 @@ private:
 	juce::ComboBox addSourceCombo_;
 	juce::ComboBox addDestCombo_;
 	juce::TextButton addCableButton_{"+ Add Cable"};
-	juce::Viewport tableViewport_;
+	ui::ScrollPage tableViewport_;
 	RowListContainer rowContainer_;
 	std::vector<CableRowComponent*> rows_;
 

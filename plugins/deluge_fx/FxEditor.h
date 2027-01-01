@@ -49,6 +49,7 @@ private:
 	DelugeLookAndFeel lookAndFeel_;
 
 	// Top Hardware Header (68 px)
+	juce::TooltipWindow tooltips_{this};
 	juce::Label titleLabel_;
 	juce::Label subtitleBadge_;
 

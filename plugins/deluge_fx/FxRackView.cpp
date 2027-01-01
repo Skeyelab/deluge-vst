@@ -3,6 +3,8 @@
 #include "model/mod_controllable/filters/filter_config.h"
 #include <algorithm>
 #include <cmath>
+#include <string_view>
+#include <utility>
 
 namespace deluge::vst {
 
@@ -31,6 +33,80 @@ constexpr int kResetArmedTicks = 60; // 3 s of the editor's 20 Hz timer
 [[nodiscard]] bool readBoolParam(juce::AudioProcessorValueTreeState& apvts, const char* id,
                                  bool fallback = false) noexcept {
 	return readRawParam(apvts, id, fallback ? 1.0f : 0.0f) >= 0.5f;
+}
+
+[[nodiscard]] const char* helpFor(std::string_view paramId) noexcept {
+	static constexpr std::pair<std::string_view, const char*> kHelp[] = {
+	    {"input_trim", "Level into the effects"},
+	    {"output_trim", "Level out of the plugin"},
+	    {"dry_wet", "Mix of the sound that comes in and the sound with effects"},
+	    {"master_bypass", "Let the sound through without effects"},
+	    {"filter_route", "Order of the two filters, or both side by side"},
+	    {"lpf_mode", "Kind of low-pass filter, or off"},
+	    {"hpf_mode", "Kind of high-pass filter, or off"},
+	    {"lpf_freq", "Where the low-pass filter starts to cut. Lower is darker"},
+	    {"lpf_res", "Boost where the low-pass filter cuts"},
+	    {"lpf_morph", "Drive, or the shape of the SVF filters"},
+	    {"hpf_freq", "Where the high-pass filter starts to cut. Higher is thinner"},
+	    {"hpf_res", "Boost where the high-pass filter cuts"},
+	    {"hpf_morph", "FM in the HP ladder, or the shape of the SVF filters"},
+	    {"wavefold", "Folds the tops of the wave back, for more overtones"},
+	    {"clipping", "Soft clipping, from off to 15"},
+	    {"srr", "Lowers the sample rate"},
+	    {"bitcrush", "Lowers the number of bits"},
+	    {"modfx_type", "Flanger, chorus, phaser, grain and others, or off"},
+	    {"modfx_rate", "Speed of the effect"},
+	    {"modfx_depth", "Strength of the movement"},
+	    {"modfx_feedback", "How much of the effect goes back into it"},
+	    {"modfx_offset", "What it does depends on the type"},
+	    {"bass", "Lows, up or down"},
+	    {"bass_freq", "Where the lows end"},
+	    {"treble", "Highs, up or down"},
+	    {"treble_freq", "Where the highs start"},
+	    {"delay_pingpong", "Echoes go from side to side"},
+	    {"delay_analog", "Warmer echoes that lose highs"},
+	    {"delay_sync", "Echo time in notes of the host's tempo, or off"},
+	    {"delay_sync_type", "Even, triplet or dotted notes"},
+	    {"delay_rate", "Speed of the echoes. Higher is shorter"},
+	    {"delay_amount", "How many echoes come back"},
+	    {"stutter_trig", "Repeats the sound for as long as you hold it"},
+	    {"stutter_rate", "Speed of the repeats"},
+	    {"stutter_quantized", "Keeps the repeats in time"},
+	    {"stutter_reverse", "Plays the repeats backwards"},
+	    {"stutter_pingpong", "Plays the repeats forwards and backwards in turn"},
+	    {"reverb_model", "Kind of reverb"},
+	    {"reverb_amount", "How much goes to the reverb"},
+	    {"reverb_room", "Size of the room"},
+	    {"reverb_damp", "How fast the highs die away"},
+	    {"reverb_width", "Stereo width of the reverb"},
+	    {"reverb_hpf", "Cuts lows from the reverb"},
+	    {"reverb_lpf", "Cuts highs from the reverb"},
+	    {"comp_thresh", "Higher compresses more. At 0 the compressor is off"},
+	    {"comp_ratio", "How hard it holds the level down"},
+	    {"comp_attack", "How fast it takes hold"},
+	    {"comp_release", "How fast it lets go"},
+	    {"comp_hpf", "Keeps lows from setting off the compressor"},
+	    {"comp_blend", "Mix of the sound before and after the compressor"},
+	    {"sidechain_sync", "Ducks in time with the host's tempo, or off"},
+	    {"sidechain_sync_type", "Even, triplet or dotted notes"},
+	    {"sidechain_duck", "How far the sound dips at each hit"},
+	    {"sidechain_shape", "Shape of the way back up"},
+	};
+	for (const auto& [id, help] : kHelp) {
+		if (id == paramId) {
+			return help;
+		}
+	}
+	return "";
+}
+
+/// The name for a screen reader, and help for both it and the pointer
+template <typename Control>
+void describe(Control& control, juce::AudioProcessorValueTreeState& apvts, const char* paramId) {
+	if (const auto* param = apvts.getParameter(paramId)) {
+		control.setTitle(param->getName(64));
+	}
+	control.setTooltip(helpFor(paramId));
 }
 
 } // namespace
@@ -91,6 +167,7 @@ FxRackView::FxRackView(FxProcessor& processor) : processor_(processor) {
 	};
 	setResetArmed(false);
 	canvas_.addAndMakeVisible(resetButton_);
+	resetButton_.setTooltip("Sets every control back to neutral. Press twice");
 
 	// Stage 1: Dual Filter (9 params: lpf_mode, lpf_freq, lpf_res, lpf_morph, hpf_mode, hpf_freq, hpf_res, hpf_morph, filter_route)
 	bindCombo(filterRoute_, "filter_route");
@@ -143,6 +220,7 @@ FxRackView::FxRackView(FxProcessor& processor) : processor_(processor) {
 	// Stage 7: Stutter (5 params, momentary HOLD with ParameterAttachment + focusLost safety)
 	boundParamIds_.emplace_back("stutter_trig");
 	canvas_.addAndMakeVisible(stutterHoldPad_);
+	describe(stutterHoldPad_, processor_.getApvts(), "stutter_trig");
 	if (auto* stutParam = processor_.getApvts().getParameter("stutter_trig")) {
 		stutterHoldPad_.onStateChange = [this](bool active, float) {
 			if (stutterHoldAtt_ != nullptr) {
@@ -261,6 +339,7 @@ void FxRackView::bindCombo(ComboControl& ctrl, const char* paramId) {
 	}
 	ctrl.combo.setJustificationType(juce::Justification::centredLeft);
 	canvas_.addAndMakeVisible(ctrl.combo);
+	describe(ctrl.combo, apvts, paramId);
 	if (apvts.getParameter(paramId) != nullptr) {
 		ctrl.attachment =
 		    std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, paramId, ctrl.combo);
@@ -276,6 +355,7 @@ void FxRackView::bindMasterSlider(MasterSlider& ctrl, const char* paramId, const
 	boundParamIds_.emplace_back(paramId);
 	auto& apvts = processor_.getApvts();
 	auto& slider = ctrl.slider;
+	describe(slider, apvts, paramId);
 	slider.setSliderSnapsToMousePosition(false); // LinearBar press must not jump the value to the pointer
 	slider.onDragStart = [&ctrl]() { ctrl.dragActive = true; };
 	slider.onDragEnd = [&ctrl]() { ctrl.dragActive = false; };
@@ -308,6 +388,7 @@ void FxRackView::bindPadToggle(PadToggleControl& ctrl, const char* paramId) {
 	boundParamIds_.emplace_back(paramId);
 	auto& apvts = processor_.getApvts();
 	canvas_.addAndMakeVisible(ctrl.pad);
+	describe(ctrl.pad, apvts, paramId);
 
 	if (auto* param = apvts.getParameter(paramId)) {
 		ctrl.pad.onStateChange = [this, &ctrl](bool active, float) {
@@ -332,6 +413,7 @@ void FxRackView::bindPadToggle(PadToggleControl& ctrl, const char* paramId) {
 
 void FxRackView::configureKnob(ui::DelugeKnob& knob, const char* paramId) {
 	knob.bindParameter(processor_.getApvts(), paramId);
+	describe(knob.slider(), processor_.getApvts(), paramId);
 	canvas_.addAndMakeVisible(knob);
 	allKnobs_.push_back(&knob);
 	boundParamIds_.emplace_back(paramId);

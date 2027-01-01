@@ -105,7 +105,7 @@ private:
 
 		int minW_{920};
 		int minH_{520};
-		juce::Viewport viewport_;
+		ui::ScrollPage viewport_;
 		ContentCanvas content_;
 	};
 

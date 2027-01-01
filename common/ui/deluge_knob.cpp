@@ -81,6 +81,7 @@ void DelugeKnob::rebindParameter(juce::AudioProcessorValueTreeState& apvts, cons
 	slider_.updateText();
 	updateCentered();
 	if (const auto* param = apvts.getParameter(newParamId)) {
+		slider_.setTitle(param->getName(64)); // the label alone, such as RATE, doesn't say whose
 		slider_.setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
 	}
 	else {

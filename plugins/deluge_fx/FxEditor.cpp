@@ -35,6 +35,7 @@ FxEditor::FxEditor(FxProcessor& proc) : AudioProcessorEditor(proc), processor_(p
 
 	auto& apvts = processor_.getApvts();
 	postLevelEncoder_.bindParameter(apvts, "fx_volume");
+	postLevelEncoder_.slider().setTooltip("Level after the effects");
 	postLevelEncoder_.setValueFormatter([](double val) {
 		return juce::String(static_cast<int>(std::lround(std::clamp(val, 0.0, 1.0) * 100.0))) + "%";
 	});
@@ -45,6 +46,7 @@ FxEditor::FxEditor(FxProcessor& proc) : AudioProcessorEditor(proc), processor_(p
 	addAndMakeVisible(postLevelEncoder_);
 
 	panEncoder_.bindParameter(apvts, "fx_pan");
+	panEncoder_.slider().setTooltip("Left and right position");
 	panEncoder_.setValueFormatter([](double val) {
 		const int pct = static_cast<int>(std::lround(std::clamp(val, -1.0, 1.0) * 100.0));
 		return (pct == 0) ? juce::String("C") : ((pct < 0 ? juce::String("L") : juce::String("R")) + juce::String(std::abs(pct)));
