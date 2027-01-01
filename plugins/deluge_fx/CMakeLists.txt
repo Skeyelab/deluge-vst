@@ -1,5 +1,5 @@
 juce_add_plugin(DelugeFX
-    VERSION 0.1.0
+    VERSION ${deluge-vst_VERSION}
     COMPANY_NAME "DelugeVST"
     COMPANY_WEBSITE "https://github.com/SynthstromAudible/DelugeFirmware"
     IS_SYNTH FALSE

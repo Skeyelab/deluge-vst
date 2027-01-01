@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 cmake_policy(SET CMP0135 NEW)
 
 project(deluge-vst
-    VERSION 0.1.0
+    VERSION 0.3.0
     DESCRIPTION "Deluge 1.3 Synth and FX VST3 Plugins"
     LANGUAGES C CXX
 )

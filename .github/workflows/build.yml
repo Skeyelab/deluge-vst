@@ -43,6 +43,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Plugins show the version of CMakeLists.txt, so a release with another number would mislead. v0.3.0-rc1 is a 0.3.0
+      - name: Tag matches the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^    VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -1)
+          tag=${GITHUB_REF_NAME#v}
+          [ "${tag%%-*}" = "$version" ] || { echo "::error::Tag $GITHUB_REF_NAME, but CMakeLists.txt says $version"; exit 1; }
+
       - name: Packages (Linux)
         if: runner.os == 'Linux'
         run: |
