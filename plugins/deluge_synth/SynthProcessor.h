@@ -245,6 +245,7 @@ private:
 	uint64_t nextModCommandSeq_{0};
 	bool hasLocalPatchCableEdits_{false};
 	PatchCableSnapshot cachedBaseCableSnap_{};
+	bool lfo3Synced_{false}; // comes only from the preset, as no parameter sets it; guarded by stateSnapshotMutex_
 	std::vector<ModCommand> pendingModShadow_;
 	std::optional<ModCommand> heldModCommand_; // audio thread: made for a preset that hasn't been taken yet
 

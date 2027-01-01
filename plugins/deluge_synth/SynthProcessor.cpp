@@ -1074,6 +1074,7 @@ Error SynthProcessor::loadDelugeState(std::string_view xml, std::shared_ptr<cons
 			}
 		}
 		cachedBaseCableSnap_.presetGen = snap->patchCableGen;
+		lfo3Synced_ = snap->sound && snap->sound->lfoConfig[LFO3_ID].syncLevel != SYNC_LEVEL_NONE;
 		pendingModShadow_.clear();
 		pendingWrapperMeta_ = snap->hasWrapperMeta;
 		pendingMpeEnabled_ = snap->mpeEnabled;
@@ -1158,6 +1159,7 @@ void SynthProcessor::resetToInitPatch() {
 			}
 		}
 		cachedBaseCableSnap_.presetGen = snap->patchCableGen;
+		lfo3Synced_ = snap->sound && snap->sound->lfoConfig[LFO3_ID].syncLevel != SYNC_LEVEL_NONE;
 		pendingModShadow_.clear();
 		pendingWrapperMeta_ = false;
 	}
@@ -1798,6 +1800,11 @@ bool SynthProcessor::canSourcePatchToParamWithSnapshot(PatchSource source, uint3
 		break;
 	case params::GLOBAL_LFO_FREQ_1:
 		if (lfo1Sync != 0) {
+			return false;
+		}
+		break;
+	case params::GLOBAL_LFO_FREQ_2:
+		if (lfo3Synced_) {
 			return false;
 		}
 		break;

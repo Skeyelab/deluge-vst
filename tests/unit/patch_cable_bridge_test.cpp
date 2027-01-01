@@ -1,3 +1,4 @@
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -706,6 +707,50 @@ TEST_CASE("PatchCableBridgeTest: cable edit made against a pending preset surviv
 		REQUIRE(hasCableInSnapshot(snap, PatchSource::RANDOM, panDesc, &amount));
 		REQUIRE(amount == 420000000);
 	}
+}
+
+TEST_CASE("PatchCableBridgeTest: no cable is offered to the rate of an LFO that follows the tempo",
+          "[ws3][mod_matrix][lfo_sync]") {
+	using namespace deluge::vst;
+	const auto presetWithSync = [](const std::string& lfo) {
+		std::string xml = readFixtureXml("va_subtractive_lead.xml");
+		const std::string free = "<" + lfo + " type=\"triangle\" syncLevel=\"0\"";
+		const auto at = xml.find(free);
+		REQUIRE(at != std::string::npos);
+		return xml.replace(at, free.size(), "<" + lfo + " type=\"triangle\" syncLevel=\"3\"");
+	};
+	const uint32_t lfo1Rate = paramOnlyDesc(params::GLOBAL_LFO_FREQ_1);
+	const uint32_t lfo3Rate = paramOnlyDesc(params::GLOBAL_LFO_FREQ_2);
+
+	// Stopped, and running with the preset not yet taken over by the audio thread
+	const bool prepared = GENERATE(false, true);
+	INFO("prepared " << prepared);
+	SynthProcessor proc;
+	if (prepared) {
+		proc.prepareToPlay(44100.0, 64);
+	}
+	const auto offered = [&proc](uint32_t rate) { return proc.canSourcePatchToParam(PatchSource::SIDECHAIN, rate); };
+	CHECK(offered(lfo1Rate));
+	CHECK(offered(lfo3Rate));
+
+	REQUIRE(proc.loadDelugeXmlPreset(presetWithSync("lfo3"), "LFO3 synced") == Error::NONE);
+	CHECK(offered(lfo1Rate));
+	CHECK_FALSE(offered(lfo3Rate));
+	CHECK_FALSE(proc.pushModCommand(PatchSource::SIDECHAIN, lfo3Rate, 400000000));
+
+	REQUIRE(proc.loadDelugeXmlPreset(presetWithSync("lfo1"), "LFO1 synced") == Error::NONE);
+	CHECK(offered(lfo3Rate));
+	if (!prepared) { // LFO 1's sync is a parameter: while audio runs, it follows from the message thread's timer
+		CHECK_FALSE(offered(lfo1Rate));
+	}
+
+	REQUIRE(proc.loadDelugeXmlPreset(presetWithSync("lfo3"), "LFO3 synced") == Error::NONE);
+	juce::MemoryBlock state;
+	proc.getStateInformation(state);
+	proc.resetToInitPatch();
+	CHECK(offered(lfo3Rate));
+	proc.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+	CHECK_FALSE(offered(lfo3Rate));
 }
 
 TEST_CASE("PatchCableBridgeTest: a reader never goes back to an older snapshot", "[ws3][mod_matrix]") {
