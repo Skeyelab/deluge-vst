@@ -236,11 +236,51 @@ void setUnpatchedParamDirect(ModControllableAudio& target, ParamManagerForTimeli
 	unpatched->params[paramId].setCurrentValueWithNoReversionOrRecording(msParam, newValue);
 }
 
+// What the host shows and lets the player type. The windows show the same; the value itself keeps its full precision.
+juce::String decimalText(float v, int decimals) {
+	const float smallest = decimals == 1 ? 0.05f : 0.005f;
+	return juce::String(std::abs(v) < smallest ? 0.0f : v, decimals); // no "-0.00"
+}
+
+float numberIn(const juce::String& text) {
+	return text.retainCharacters("-.0123456789").getFloatValue();
+}
+
+juce::String percentText(float v, int) {
+	return juce::String(static_cast<int>(std::lround(v * 100.0f))) + "%";
+}
+
+float percentFromText(const juce::String& text) {
+	return numberIn(text) / 100.0f;
+}
+
+juce::String panText(float v, int) {
+	const int pct = static_cast<int>(std::lround(v * 100.0f));
+	return pct == 0 ? juce::String("C") : (pct < 0 ? "L" : "R") + juce::String(std::abs(pct));
+}
+
+float panFromText(const juce::String& text) {
+	const float amount = numberIn(text) / 100.0f;
+	return text.trimStart().startsWithIgnoreCase("L") ? -std::abs(amount) : amount;
+}
+
+void addFloatParam(std::vector<std::unique_ptr<juce::RangedAudioParameter>>& out, const char* id, const char* name,
+                   float minV, float maxV, float defaultVal, juce::String (*toText)(float, int),
+                   float (*fromText)(const juce::String&)) {
+	out.push_back(std::make_unique<juce::AudioParameterFloat>(
+	    juce::ParameterID{id, 1}, name, juce::NormalisableRange<float>(minV, maxV, 0.0f), defaultVal,
+	    juce::AudioParameterFloatAttributes().withStringFromValueFunction(toText).withValueFromStringFunction(fromText)));
+}
+
 void addNormParam(std::vector<std::unique_ptr<juce::RangedAudioParameter>>& out, const char* id, const char* name,
                   float defaultVal, bool bipolar = false) {
-	const float minV = bipolar ? -1.0f : 0.0f;
-	out.push_back(std::make_unique<juce::AudioParameterFloat>(
-	    juce::ParameterID{id, 1}, name, juce::NormalisableRange<float>(minV, 1.0f, 0.0f), defaultVal));
+	addFloatParam(out, id, name, bipolar ? -1.0f : 0.0f, 1.0f, defaultVal,
+	              [](float v, int) { return decimalText(v, 2); }, numberIn);
+}
+
+void addDbParam(std::vector<std::unique_ptr<juce::RangedAudioParameter>>& out, const char* id, const char* name,
+                float minV, float maxV) {
+	addFloatParam(out, id, name, minV, maxV, 0.0f, [](float v, int) { return decimalText(v, 1) + " dB"; }, numberIn);
 }
 
 void addIntParam(std::vector<std::unique_ptr<juce::RangedAudioParameter>>& out, const char* id, const char* name,
@@ -451,9 +491,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SynthParamBridge::createPara
 	addNormParam(p, "portamento", "Portamento", 0.0f);
 	addNormParam(p, "wavefold", "Wavefold", 0.0f);
 	addIntParam(p, "clipping", "Saturation", 0, 15, 0);
-	p.push_back(std::make_unique<juce::AudioParameterFloat>(
-	    juce::ParameterID{"output_trim", 1}, "Output Trim (dB)", juce::NormalisableRange<float>(-24.0f, 12.0f, 0.0f),
-	    0.0f));
+	addDbParam(p, "output_trim", "Output Trim (dB)", -24.0f, 12.0f);
 	addBoolParam(p, "mpe_enabled", "MPE Mode", false);
 
 	addChoiceParam(p, "lpf_mode", "LPF Mode", kLpfModeChoices, 1);
@@ -1827,16 +1865,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout FxParamBridge::createParamet
 	std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
 	p.reserve(64);
 
-	p.push_back(std::make_unique<juce::AudioParameterFloat>(
-	    juce::ParameterID{"input_trim", 1}, "Input Trim (dB)", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.0f),
-	    0.0f));
-	p.push_back(std::make_unique<juce::AudioParameterFloat>(
-	    juce::ParameterID{"output_trim", 1}, "Output Trim (dB)", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.0f),
-	    0.0f));
-	addNormParam(p, "dry_wet", "Dry / Wet", 1.0f);
+	addDbParam(p, "input_trim", "Input Trim (dB)", -24.0f, 24.0f);
+	addDbParam(p, "output_trim", "Output Trim (dB)", -24.0f, 24.0f);
+	addFloatParam(p, "dry_wet", "Dry / Wet", 0.0f, 1.0f, 1.0f, percentText, percentFromText);
 	addBoolParam(p, "master_bypass", "Master Bypass", false);
-	addNormParam(p, "fx_volume", "Post Volume", 0.5f);
-	addNormParam(p, "fx_pan", "Pan", 0.0f, true);
+	addFloatParam(p, "fx_volume", "Post Volume", 0.0f, 1.0f, 0.5f, percentText, percentFromText);
+	addFloatParam(p, "fx_pan", "Pan", -1.0f, 1.0f, 0.0f, panText, panFromText);
 
 	addChoiceParam(p, "lpf_mode", "LPF Mode", kLpfModeChoices, 1);
 	addNormParam(p, "lpf_freq", "LPF Frequency", 1.0f);

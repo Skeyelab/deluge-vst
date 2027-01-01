@@ -35,6 +35,7 @@ SynthEditor::SynthEditor(SynthProcessor& proc) : AudioProcessorEditor(proc), pro
 
 	synthModeCombo_.addItemList({"SUBTRACTIVE", "FM", "RINGMOD"}, 1);
 	synthModeCombo_.setJustificationType(juce::Justification::centred);
+	synthModeCombo_.setTitle("Synth Mode");
 	synthModeCombo_.setColour(juce::ComboBox::textColourId, Theme::colour(Theme::kPadCyan));
 	addAndMakeVisible(synthModeCombo_);
 	if (auto* modeParam = processor_.getApvts().getParameter("synth_mode")) {

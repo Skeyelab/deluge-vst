@@ -9,7 +9,7 @@ namespace deluge::vst::ui {
 /// Translucent frosted Deluge RGB silicone pad with off/dim/lit/pressed states,
 /// concentric pure-2D alpha glow (no DropShadow/blur), momentary or toggle mode,
 /// and optional velocity-by-Y callback.
-class RgbPadButton final : public juce::Component {
+class RgbPadButton final : public juce::Component, public juce::SettableTooltipClient {
 public:
 	enum class PadState : uint8_t {
 		Off = 0,
@@ -46,9 +46,13 @@ public:
 	void mouseDown(const juce::MouseEvent& e) override;
 	void mouseUp(const juce::MouseEvent& e) override;
 	void focusLost(FocusChangeType cause) override;
+	std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
 private:
 	[[nodiscard]] float computeVelocityFromY(float y) const noexcept;
+	void press(float velocity);
+	void release(float velocity);
+	void toggleFromScreenReader();
 
 	juce::String label_;
 	juce::String subLabel_;

@@ -7,6 +7,7 @@
 #include "modulation/params/param_descriptor.h"
 #include "plugins/deluge_synth/SynthEditor.h"
 #include "plugins/deluge_synth/SynthProcessor.h"
+#include "tests/unit/control_checks.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -503,4 +504,25 @@ TEST_CASE("SynthEditorTest: a DeluQ preset is refused with a reason", "[gui][syn
 	comment.insert(comment.find("<sound"), "<!-- hostedEngine=\"303\" -->");
 	synthEditor->loadXmlString(juce::String(comment), "Comment");
 	REQUIRE(proc->getLastErrorText().empty());
+}
+
+TEST_CASE("SynthEditorTest: the host shows values as the window does, and takes them typed", "[gui][synth_window]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	deluge::vst::SynthProcessor proc;
+	std::unique_ptr<juce::AudioProcessorEditor> const editor(proc.createEditor());
+	deluge::vst::tests::checkTextsSurviveTyping(proc);
+	deluge::vst::tests::checkKnobsReadAsInTheHost(*editor, proc.getApvts());
+}
+
+TEST_CASE("SynthEditorTest: every control has a name", "[gui][synth_window]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	deluge::vst::SynthProcessor proc;
+	std::unique_ptr<juce::AudioProcessorEditor> const editor(proc.createEditor());
+	int controls = 0;
+	deluge::vst::tests::forEachControl(*editor, [&](juce::Component& control, juce::String const& name, juce::String const&) {
+		++controls;
+		INFO(controls << " in " << control.getParentComponent()->getBounds().toString());
+		CHECK(name.isNotEmpty());
+	});
+	CHECK(controls > 90);
 }

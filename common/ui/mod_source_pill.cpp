@@ -10,6 +10,7 @@ ModSourcePill::ModSourcePill(PatchSource source, juce::String labelOverride)
     : source_(source),
       label_(labelOverride.isNotEmpty() ? std::move(labelOverride) : juce::String(Theme::pillNameForPatchSource(source))) {
 	setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+	setTitle(label_);
 }
 
 void ModSourcePill::setSource(PatchSource source, const juce::String& labelOverride) {
@@ -18,6 +19,7 @@ void ModSourcePill::setSource(PatchSource source, const juce::String& labelOverr
 	if (source_ != source || label_ != nextLabel) {
 		source_ = source;
 		label_ = nextLabel;
+		setTitle(label_);
 		repaint();
 	}
 }

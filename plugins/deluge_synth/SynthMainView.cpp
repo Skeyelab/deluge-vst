@@ -303,6 +303,7 @@ void SynthMainView::bindCombo(ComboControl& ctrl, const char* paramId, juce::Com
 	ctrl.combo.setJustificationType(juce::Justification::centredLeft);
 	parent.addAndMakeVisible(ctrl.combo);
 	if (apvts.getParameter(paramId) != nullptr) {
+		ctrl.combo.setTitle(apvts.getParameter(paramId)->getName(64));
 		ctrl.attachment =
 		    std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, paramId, ctrl.combo);
 	}
@@ -315,6 +316,7 @@ void SynthMainView::bindPadToggle(PadToggleControl& ctrl, const char* paramId, j
 	parent.addAndMakeVisible(ctrl.pad);
 
 	if (auto* param = apvts.getParameter(paramId)) {
+		ctrl.pad.setTitle(param->getName(64));
 		ctrl.pad.onStateChange = [this, &ctrl](bool active, float) {
 			if (ctrl.attachment != nullptr) {
 				ctrl.attachment->setValueAsCompleteGesture(active ? 1.0f : 0.0f);
@@ -907,7 +909,8 @@ void SynthMainView::syncDynamicLfoTab(int lfoIdx0To3) {
 
 	auto& apvts = processor_.getApvts();
 	lfoTypeAtt_.reset();
-	if (apvts.getParameter(typeId) != nullptr) {
+	if (const auto* param = apvts.getParameter(typeId)) {
+		lfoTypeCombo_.setTitle(param->getName(64));
 		lfoTypeAtt_ =
 		    std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(apvts, typeId, lfoTypeCombo_);
 	}
@@ -1415,6 +1418,7 @@ void SynthMainView::buildGlbTab() {
 	glbDx7EngineCombo_.addItem("1: Modern (24-bit)", 2);
 	glbDx7EngineCombo_.addItem("2: MkI (12-bit DAC)", 3);
 	glbDx7EngineCombo_.setSelectedId(1, juce::dontSendNotification);
+	glbDx7EngineCombo_.setTitle("DX7 engine");
 	glbDx7EngineCombo_.onChange = [this]() {
 		const uint8_t mode = static_cast<uint8_t>(std::clamp(glbDx7EngineCombo_.getSelectedId() - 1, 0, 2));
 		processor_.setDx7EngineMode(0, mode);

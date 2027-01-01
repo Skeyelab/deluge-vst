@@ -5,6 +5,7 @@
 #include "common/ui/deluge_theme.h"
 #include "plugins/deluge_fx/FxEditor.h"
 #include "plugins/deluge_fx/FxProcessor.h"
+#include "tests/unit/control_checks.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -459,4 +460,130 @@ TEST_CASE("FxEditorTest: closing the editor ends an OUTPUT drag gesture", "[gui]
 	editor.reset();
 	param->removeListener(&listener);
 	REQUIRE(listener.begins == listener.ends);
+}
+
+TEST_CASE("FxEditorTest: the host shows values as the window does, and takes them typed", "[gui][fx_window]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	deluge::vst::FxProcessor proc;
+	std::unique_ptr<juce::AudioProcessorEditor> const editor(proc.createEditor());
+	deluge::vst::tests::checkTextsSurviveTyping(proc);
+	deluge::vst::tests::checkKnobsReadAsInTheHost(*editor, proc.getApvts());
+
+	auto shows = [&](char const* id, float value) {
+		auto* p = proc.getApvts().getParameter(id);
+		return p->getText(p->convertTo0to1(value), 0);
+	};
+	CHECK(shows("lpf_freq", 0.654321f) == "0.65");
+	CHECK(shows("bass", -0.25f) == "-0.25");
+	CHECK(shows("input_trim", -6.0f) == "-6.0 dB");
+	CHECK(shows("dry_wet", 0.5f) == "50%");
+	CHECK(shows("fx_volume", 1.0f) == "100%");
+	CHECK(shows("fx_pan", -0.3f) == "L30");
+	CHECK(shows("fx_pan", 0.0f) == "C");
+
+	auto typed = [&](char const* id, char const* text) {
+		auto* p = proc.getApvts().getParameter(id);
+		return p->convertFrom0to1(p->getValueForText(text));
+	};
+	CHECK(typed("input_trim", "-6") == Catch::Approx(-6.0f).margin(0.001));
+	CHECK(typed("input_trim", "-6.0 dB") == Catch::Approx(-6.0f).margin(0.001));
+	CHECK(typed("dry_wet", "25") == Catch::Approx(0.25f));
+	CHECK(typed("fx_pan", "l 30") == Catch::Approx(-0.3f));
+	CHECK(typed("fx_pan", "-30") == Catch::Approx(-0.3f));
+	CHECK(typed("fx_pan", "R100") == Catch::Approx(1.0f));
+}
+
+TEST_CASE("FxEditorTest: every control has a name and a hover text", "[gui][fx_window]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	deluge::vst::FxProcessor proc;
+	std::unique_ptr<juce::AudioProcessorEditor> const editor(proc.createEditor());
+	std::set<juce::String> names;
+	int controls = 0;
+	deluge::vst::tests::forEachControl(*editor, [&](juce::Component&, juce::String const& name, juce::String const& help) {
+		++controls;
+		INFO(name);
+		CHECK(name.isNotEmpty());
+		CHECK(help.isNotEmpty());
+		names.insert(name);
+	});
+	CHECK(controls > 50);
+	CHECK(static_cast<int>(names.size()) == controls); // no two RATE knobs
+	bool tips = false;
+	for (auto* child : editor->getChildren()) {
+		tips = tips || dynamic_cast<juce::TooltipWindow*>(child) != nullptr;
+	}
+	CHECK(tips);
+}
+
+TEST_CASE("FxEditorTest: a pad can be worked by a screen reader", "[gui][fx_window]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	using Pad = deluge::vst::ui::RgbPadButton;
+	std::vector<bool> heard;
+
+	Pad toggle("PING PONG");
+	toggle.onStateChange = [&](bool on, float) { heard.push_back(on); };
+	auto handler = toggle.createAccessibilityHandler();
+	CHECK(handler->getRole() == juce::AccessibilityRole::toggleButton);
+	CHECK_FALSE(handler->getCurrentState().isChecked());
+	CHECK(handler->getActions().invoke(juce::AccessibilityActionType::press));
+	CHECK(handler->getCurrentState().isChecked());
+	CHECK(handler->getActions().invoke(juce::AccessibilityActionType::toggle));
+	CHECK(heard == std::vector<bool>{true, false});
+	CHECK_FALSE(toggle.isPressed());
+
+	heard.clear();
+	Pad hold("HOLD", juce::Colours::red, Pad::InteractionMode::Momentary);
+	hold.onStateChange = [&](bool on, float) { heard.push_back(on); };
+	handler = hold.createAccessibilityHandler();
+	handler->getActions().invoke(juce::AccessibilityActionType::press);
+	CHECK(heard == std::vector<bool>{true});
+	handler->getActions().invoke(juce::AccessibilityActionType::press);
+	CHECK(heard == std::vector<bool>{true, false});
+}
+
+TEST_CASE("FxEditorTest: the wheel turns a knob or scrolls the page, not both", "[gui][fx_window]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	deluge::vst::ui::ScrollPage page;
+	juce::Component content;
+	deluge::vst::ui::WheelSlider slider;
+	slider.setRange(0.0, 1.0);
+	slider.setValue(0.5);
+	content.setSize(100, 1000);
+	slider.setBounds(0, 0, 50, 50);
+	content.addAndMakeVisible(slider);
+	page.setViewedComponent(&content, false);
+	page.setSize(100, 200);
+	int const endOfPage = content.getHeight() - page.getViewHeight();
+
+	auto const start = juce::Time::getCurrentTime();
+	auto wheel = [&](juce::Component& under, int atMs, float up) {
+		juce::Point<float> const at(5.0f, 5.0f);
+		juce::MouseEvent const e(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(), 0.0f, 0.0f,
+		                         0.0f, 0.0f, 0.0f, &under, &under, start + juce::RelativeTime::milliseconds(atMs), at,
+		                         start, 1, false);
+		juce::MouseWheelDetails const d{0.0f, up, false, true, false};
+		under.mouseWheelMove(e, d);
+	};
+
+	wheel(slider, 0, 0.2f); // begins on the knob
+	double const turned = slider.getValue();
+	CHECK(turned > 0.5);
+	CHECK(page.getViewPositionY() == 0);
+
+	wheel(content, 1000, -0.2f); // begins on the page, and the knob comes under the pointer
+	int const scrolled = page.getViewPositionY();
+	CHECK(scrolled > 0);
+	wheel(slider, 1100, -0.2f);
+	CHECK(slider.getValue() == turned);
+	CHECK(page.getViewPositionY() > scrolled);
+
+	for (int t = 1200; t < 5000; t += 100) { // on past the end of the page
+		wheel(slider, t, -1.0f);
+	}
+	CHECK(slider.getValue() == turned);
+	CHECK(page.getViewPositionY() == endOfPage);
+
+	wheel(slider, 6000, -0.2f); // a new scroll
+	CHECK(slider.getValue() < turned);
+	CHECK(page.getViewPositionY() == endOfPage);
 }

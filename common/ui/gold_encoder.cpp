@@ -73,6 +73,7 @@ GoldEncoder::~GoldEncoder() {
 void GoldEncoder::bindParameter(juce::AudioProcessorValueTreeState& apvts, const juce::String& paramId) {
 	clearBinding();
 	if (const auto* param = apvts.getParameter(paramId)) {
+		slider_.setTitle(param->getName(64));
 		attachment_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, paramId, slider_);
 		slider_.setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
 	}

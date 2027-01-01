@@ -246,6 +246,12 @@ void ModMatrixPanel::CableRowComponent::setRowData(int index, const PatchCableEn
 		destCombo.setEnabled(true);
 	}
 
+	const juce::String cable = svToJuce(SynthParamBridge::patchSourceShortName(e.source)) + " to " + destCombo.getText();
+	destCombo.setTitle(cable + ", destination");
+	polButton.setTitle(cable + ", polarity");
+	depthSlider.setTitle(cable + ", depth");
+	deleteButton.setTitle(cable + ", delete");
+
 	const bool hasPol = PatchCable::hasPolarity(e.source);
 	polButton.setButtonText(e.polarity == Polarity::UNIPOLAR ? "UNI" : "BI");
 	polButton.setEnabled(hasPol);
@@ -536,6 +542,8 @@ ModMatrixPanel::ModMatrixPanel(SynthProcessor& processor) : processor_(processor
 	addAndMakeVisible(countBadgeLabel_);
 
 	populateAddSelectors();
+	addSourceCombo_.setTitle("New cable, source");
+	addDestCombo_.setTitle("New cable, destination");
 	addAndMakeVisible(addSourceCombo_);
 	addAndMakeVisible(addDestCombo_);
 

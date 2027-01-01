@@ -86,7 +86,7 @@ private:
 	void paintRack(juce::Graphics& g, juce::Rectangle<int> bounds);
 
 	FxProcessor& processor_;
-	juce::Viewport viewport_;
+	ui::ScrollPage viewport_;
 	RackCanvas canvas_;
 
 	juce::Label subBarTitle_;
@@ -94,7 +94,7 @@ private:
 
 	// Master bar above the stages
 	struct MasterSlider {
-		juce::Slider slider{juce::Slider::LinearBar, juce::Slider::TextBoxLeft};
+		ui::WheelSlider slider{juce::Slider::LinearBar, juce::Slider::TextBoxLeft};
 		std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 		bool dragActive{false}; // the host has a change gesture open
 	};

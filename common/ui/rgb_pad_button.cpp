@@ -6,7 +6,9 @@
 namespace deluge::vst::ui {
 
 RgbPadButton::RgbPadButton(juce::String labelText, juce::Colour padColour, InteractionMode mode)
-    : label_(std::move(labelText)), padColour_(padColour), mode_(mode) {}
+    : label_(std::move(labelText)), padColour_(padColour), mode_(mode) {
+	setTitle(label_);
+}
 
 void RgbPadButton::setPadState(PadState state) {
 	if (padState_ != state) {
@@ -101,61 +103,79 @@ void RgbPadButton::paint(juce::Graphics& g) {
 }
 
 void RgbPadButton::mouseDown(const juce::MouseEvent& e) {
-	if (!isEnabled()) {
-		return;
-	}
-	const float vel = computeVelocityFromY(e.position.y);
-	pressed_ = true;
-	if (onPressVelocity) {
-		onPressVelocity(vel);
-	}
-	if (mode_ == InteractionMode::Momentary) {
-		padState_ = PadState::Lit;
-		repaint();
-		if (onStateChange) {
-			onStateChange(true, vel);
-		}
-	}
-	else {
-		padState_ = (padState_ == PadState::Lit) ? PadState::Off : PadState::Lit;
-		repaint();
-		if (onStateChange) {
-			onStateChange(padState_ == PadState::Lit, vel);
-		}
+	if (isEnabled()) {
+		press(computeVelocityFromY(e.position.y));
 	}
 }
 
 void RgbPadButton::mouseUp(const juce::MouseEvent& e) {
-	if (!pressed_) {
-		return;
-	}
-	pressed_ = false;
-	if (mode_ == InteractionMode::Momentary) {
-		padState_ = PadState::Off;
-		repaint();
-		if (onStateChange) {
-			onStateChange(false, computeVelocityFromY(e.position.y));
-		}
-	}
-	else {
-		repaint();
-	}
+	release(computeVelocityFromY(e.position.y));
 }
 
 void RgbPadButton::focusLost(FocusChangeType /*cause*/) {
+	release(0.0f);
+}
+
+void RgbPadButton::press(float velocity) {
+	pressed_ = true;
+	if (onPressVelocity) {
+		onPressVelocity(velocity);
+	}
+	const bool lit = mode_ == InteractionMode::Momentary || padState_ != PadState::Lit;
+	padState_ = lit ? PadState::Lit : PadState::Off;
+	repaint();
+	if (onStateChange) {
+		onStateChange(lit, velocity);
+	}
+}
+
+void RgbPadButton::release(float velocity) {
 	if (!pressed_) {
 		return;
 	}
 	pressed_ = false;
 	if (mode_ == InteractionMode::Momentary) {
 		padState_ = PadState::Off;
-		repaint();
-		if (onStateChange) {
-			onStateChange(false, 0.0f);
-		}
 	}
-	else {
-		repaint();
+	repaint();
+	if (mode_ == InteractionMode::Momentary && onStateChange) {
+		onStateChange(false, velocity);
+	}
+}
+
+std::unique_ptr<juce::AccessibilityHandler> RgbPadButton::createAccessibilityHandler() {
+	struct Handler final : juce::AccessibilityHandler {
+		explicit Handler(RgbPadButton& p)
+		    : AccessibilityHandler(p, juce::AccessibilityRole::toggleButton,
+		                           juce::AccessibilityActions()
+		                               .addAction(juce::AccessibilityActionType::press, [&p] { p.toggleFromScreenReader(); })
+		                               .addAction(juce::AccessibilityActionType::toggle,
+		                                          [&p] { p.toggleFromScreenReader(); })),
+		      pad(p) {}
+
+		juce::AccessibleState getCurrentState() const override {
+			const auto state = AccessibilityHandler::getCurrentState().withCheckable();
+			return pad.getPadState() == PadState::Lit ? state.withChecked() : state;
+		}
+		juce::String getHelp() const override { return pad.getTooltip(); }
+
+		RgbPadButton& pad;
+	};
+	return std::make_unique<Handler>(*this);
+}
+
+// A screen reader has no way to hold, so a momentary pad stays down until the next press
+void RgbPadButton::toggleFromScreenReader() {
+	if (!isEnabled()) {
+		return;
+	}
+	if (mode_ == InteractionMode::Momentary && pressed_) {
+		release(0.0f);
+		return;
+	}
+	press(1.0f);
+	if (mode_ == InteractionMode::Toggle) {
+		release(0.0f);
 	}
 }
 
