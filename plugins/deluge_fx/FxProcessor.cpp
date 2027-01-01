@@ -597,7 +597,8 @@ void FxProcessor::processInternalChunk(std::span<const StereoSample> inAudio, st
 			                                            unpatched->getValue(params::UNPATCHED_SIDECHAIN_SHAPE));
 			// scVal is in [-ONE_Q31, 0] (0 = no ducking, -ONE_Q31 = full duck)
 			const double duckFrac = std::clamp(-static_cast<double>(scVal) / 2147483648.0, 0.0, 1.0) * scDepth;
-			duckGain = std::clamp(1.0 - duckFrac, 0.0, 1.0);
+			// Squared, as the firmware's postReverbVolume in GlobalEffectableForClip::renderOutput()
+			duckGain = (1.0 - duckFrac) * (1.0 - duckFrac);
 			if (duckGain < 0.9999) {
 				for (StereoSample& s : wetSpan.subspan(static_cast<std::size_t>(start),
 				                                       static_cast<std::size_t>(end - start))) {
