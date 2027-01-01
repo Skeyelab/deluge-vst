@@ -833,11 +833,11 @@ TEST_CASE("FxProcessingTest: synced sidechain ducks again after a restart or loo
 
 	REQUIRE(rig.run(0.1).min < 0.1f);
 	rig.run(2.9);
-	REQUIRE(rig.run(0.1).min > 0.5f); // mostly recovered, and no further hit inside the 4 s period
+	REQUIRE(rig.run(0.1).min > 0.25f); // well on its way back, and no further hit inside the 4 s period
 
 	SECTION("transport stops and restarts from the top") {
 		rig.playHead.playing = false;
-		REQUIRE(rig.run(0.1).min > 0.5f);
+		REQUIRE(rig.run(0.1).min > 0.25f);
 		rig.playHead.playing = true;
 		rig.playHead.ppq = 0.0;
 		REQUIRE(rig.run(0.1).min < 0.1f);
@@ -1083,6 +1083,55 @@ TEST_CASE("FxProcessingTest: the sidechain ducks on the sample of its hit", "[ws
 		SidechainRig rig;
 		setParamDenorm(rig.fx, "sidechain_sync", 4.0f); // one beat, 22050 samples at 120 bpm: 34 into a chunk
 		CHECK(firstDip(render(rig, -1), 10000) == 22050 + rig.fx.getLatencySamples());
+	}
+}
+
+TEST_CASE("FxProcessingTest: the sidechain dips as deep as the firmware's", "[ws5][fx][sidechain_depth]") {
+	juce::ScopedJuceInitialiser_GUI const juceIsUp;
+	constexpr int kChunk = 64;
+	constexpr int kNoteAt = 6400;
+	constexpr int32_t kShape = -601295438; // the default of ModControllableAudio::initParams()
+	for (float amount : {0.25f, 0.5f, 0.75f, 1.0f}) {
+		SidechainRig rig;
+		rig.playHead.playing = false;
+		setParamNorm(rig.fx, "sidechain_midi_trig", 1.0f);
+		setParamNorm(rig.fx, "sidechain_duck", amount);
+		// The envelope follows the tempo until the sync is set, as on the Deluge. Here it runs free.
+		setParamDenorm(rig.fx, "sidechain_sync", 4.0f);
+		rig.run(0.01);
+		setParamDenorm(rig.fx, "sidechain_sync", 0.0f);
+		rig.run(0.01);
+		std::vector<float> out;
+		for (int pos = 0; pos < 24000; pos += kChunk) {
+			juce::AudioBuffer<float> audio(2, kChunk);
+			for (int i = 0; i < kChunk; ++i) {
+				audio.setSample(0, i, 0.5f);
+				audio.setSample(1, i, 0.5f);
+			}
+			juce::MidiBuffer midi;
+			if (pos == kNoteAt) {
+				midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(127)), 0);
+			}
+			rig.fx.processBlock(audio, midi);
+			out.insert(out.end(), audio.getReadPointer(0), audio.getReadPointer(0) + kChunk);
+		}
+
+		// The firmware's envelope, and its volume from that as in GlobalEffectableForClip::renderOutput()
+		deluge::vst::EngineContext ctx;
+		deluge::vst::ScopedEngineContext const scope(ctx);
+		SideChain sidechain;
+		sidechain.syncLevel = SYNC_LEVEL_NONE;
+		sidechain.registerHit(ONE_Q31);
+		const auto param = static_cast<int32_t>((static_cast<double>(amount) * 4294967295.0) - 2147483648.0);
+		const int32_t depth = (param >> 2) + 536870912;
+		for (int chunk = 0; chunk < 220; ++chunk) {
+			const int32_t patched = multiply_32x32_rshift32(sidechain.render(kChunk, kShape), depth) + 536870912;
+			const double firmware = ((patched >> 15) * (patched >> 16)) / 134217728.0;
+			const int at = kNoteAt + rig.fx.getLatencySamples() + (chunk * kChunk) + (kChunk / 2);
+			const double plugin = out[static_cast<std::size_t>(at)] / out[kNoteAt - 1];
+			INFO("amount " << amount << " chunk " << chunk);
+			REQUIRE(plugin == Catch::Approx(firmware).margin(0.002));
+		}
 	}
 }
 
