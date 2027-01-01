@@ -875,7 +875,7 @@ TEST_CASE("FxProcessingTest: out-of-range sidechain sync values in a preset are 
 TEST_CASE("FxProcessingTest: reported latency matches the real delay", "[ws5][fx][latency]") {
 	juce::ScopedJuceInitialiser_GUI juceInit;
 	constexpr int kImpulseAt = 1000;
-	for (double sampleRate : {44100.0, 48000.0, 96000.0}) {
+	for (double sampleRate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
 		for (int block : {64, 100, 512}) {
 			INFO("sampleRate " << sampleRate << " block " << block);
 			deluge::vst::FxProcessor fx;
